@@ -22,6 +22,7 @@ load_local_env()
 from api.auth import COOKIE_NAME, auth_store  # noqa: E402
 from api.auth import router as auth_router  # noqa: E402
 from ml.data import FEATURE_COLUMNS  # noqa: E402
+from ml.explain import local_feature_contributions  # noqa: E402
 from ml.intervals import forecast_intervals  # noqa: E402
 from ml.scenarios import weather_scenario_features  # noqa: E402
 from ml.train import SUPPORTED_HORIZONS, artifact_path  # noqa: E402
@@ -63,6 +64,21 @@ class ForecastResponse(BaseModel):
     data_mode: str
     source: str
     prediction_intervals: dict[str, dict[str, float]] = Field(default_factory=dict)
+
+
+class FeatureContribution(BaseModel):
+    feature: str
+    value: float
+    reference: float
+    prediction_difference: float
+
+
+class ForecastExplanation(BaseModel):
+    horizon_hours: int
+    predicted_volume: float = Field(ge=0)
+    contributions: list[FeatureContribution]
+    global_feature_importance: list[dict[str, float | str]]
+    disclaimer: str
 
 
 class WeatherScenarioRequest(BaseModel):
@@ -295,6 +311,33 @@ def latest_forecast(horizon: int = 1) -> ForecastResponse:
         source=artifact["source"],
         prediction_intervals=forecast_intervals(
             max(0.0, round(prediction, 1)), artifact.get("prediction_intervals", {})
+        ),
+    )
+
+
+@app.get("/api/v1/forecast/explain", response_model=ForecastExplanation)
+def explain_latest_forecast(horizon: int = 1) -> ForecastExplanation:
+    """Return transparent model sensitivity estimates for the current forecast input."""
+    require_supported_horizon(horizon)
+    artifact = store.require(horizon)
+    if artifact.get("model") is None or not artifact.get("feature_reference"):
+        raise HTTPException(
+            status_code=409,
+            detail="This model artifact does not include forecast explanations. Retrain the model.",
+        )
+    features = artifact["latest_features"]
+    model_input = pd.DataFrame([features], columns=FEATURE_COLUMNS)
+    prediction = float(artifact["model"].predict(model_input)[0])
+    return ForecastExplanation(
+        horizon_hours=horizon,
+        predicted_volume=max(0.0, round(prediction, 1)),
+        contributions=local_feature_contributions(
+            artifact["model"], features, artifact["feature_reference"]
+        )[:8],
+        global_feature_importance=artifact.get("global_feature_importance", [])[:8],
+        disclaimer=(
+            "Feature sensitivities describe this model's associations around a training-data "
+            "reference value. They do not establish real-world causation."
         ),
     )
 
