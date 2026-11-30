@@ -51,6 +51,19 @@ export type WeatherScenario = {
   disclaimer: string;
 };
 
+export type ForecastExplanation = {
+  horizon_hours: number;
+  predicted_volume: number;
+  contributions: Array<{
+    feature: string;
+    value: number;
+    reference: number;
+    prediction_difference: number;
+  }>;
+  global_feature_importance: Array<{ feature: string; mae_increase: number }>;
+  disclaimer: string;
+};
+
 type Metric = { mae: number; rmse: number };
 type SegmentMetric = Metric & { observations: number };
 

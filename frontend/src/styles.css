@@ -1338,6 +1338,54 @@ button svg {
   color: #536c35;
   font: 500 0.6875rem var(--mono);
 }
+.forecast-explanation {
+  margin-top: 14px;
+}
+.forecast-explanation > p {
+  margin-top: 8px;
+  color: #a7543c;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+.explanation-list {
+  margin-top: 10px;
+  padding: 11px;
+  border: 1px solid #e3ead8;
+  border-radius: 7px;
+  background: #f8fbf3;
+}
+.explanation-list > strong {
+  display: block;
+  color: #5b7041;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+.explanation-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  color: #718066;
+  font-size: 0.75rem;
+  text-transform: capitalize;
+}
+.explanation-list b {
+  font: 500 0.6875rem var(--mono);
+}
+.explanation-list .positive {
+  color: #8c552d;
+}
+.explanation-list .negative {
+  color: #587a35;
+}
+.explanation-list small {
+  display: block;
+  margin-top: 10px;
+  color: #8d9a81;
+  font-size: 0.6875rem;
+  line-height: 1.45;
+}
 .selected-volume > span {
   font-size: 0.75rem;
   font-weight: 400;
