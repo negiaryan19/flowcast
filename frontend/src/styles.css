@@ -1657,6 +1657,56 @@ tbody tr:hover {
   color: #8b987a;
   font-size: 0.875rem;
 }
+.intelligence-panel {
+  min-height: 360px;
+}
+.traffic-heatmap {
+  padding: 4px 21px 20px;
+  overflow-x: auto;
+}
+.heatmap-hours,
+.heatmap-row {
+  display: grid;
+  grid-template-columns: 35px repeat(24, minmax(14px, 1fr));
+  gap: 3px;
+  min-width: 520px;
+}
+.heatmap-hours {
+  margin-bottom: 5px;
+  color: #93a188;
+  font: 0.625rem var(--mono);
+}
+.heatmap-hours span {
+  text-align: center;
+}
+.heatmap-row {
+  margin-bottom: 3px;
+  align-items: center;
+}
+.heatmap-day {
+  color: #77846c;
+  font: 0.6875rem var(--mono);
+}
+.heatmap-cell {
+  aspect-ratio: 1;
+  border-radius: 2px;
+  background: #6b8a35;
+  min-height: 14px;
+}
+.heatmap-cell:hover {
+  outline: 2px solid #293b20;
+  outline-offset: 1px;
+}
+.traffic-heatmap p,
+.heatmap-message {
+  margin: 14px 0 0;
+  color: #859278;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.heatmap-message {
+  padding: 0 21px 20px;
+}
 .two-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;

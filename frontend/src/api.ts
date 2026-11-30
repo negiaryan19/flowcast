@@ -6,6 +6,7 @@ import type {
   User,
   WeatherScenario,
   WeatherScenarioInput,
+  TrafficPatternPoint,
 } from "./types";
 const API_BASE = import.meta.env.VITE_API_URL ?? "";
 export async function request<T>(
@@ -65,3 +66,5 @@ export const runWeatherScenario = (overrides: WeatherScenarioInput) =>
   });
 export const explainForecast = (horizon: number) =>
   request<ForecastExplanation>(`/api/v1/forecast/explain?horizon=${horizon}`);
+export const loadTrafficPattern = () =>
+  request<TrafficPatternPoint[]>("/api/v1/intelligence/hourly-pattern");

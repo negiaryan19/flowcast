@@ -5,6 +5,7 @@ import { Brand, Icon } from "./components/Icons";
 import type { IconName } from "./components/Icons";
 import { TrafficChart } from "./components/TrafficChart";
 import { ForecastExplanation } from "./components/ForecastExplanation";
+import { TrafficHeatmap } from "./components/TrafficHeatmap";
 import { WeatherScenario } from "./components/WeatherScenario";
 import {
   downloadFile,
@@ -22,6 +23,7 @@ type View =
   | "overview"
   | "network"
   | "history"
+  | "intelligence"
   | "models"
   | "reports"
   | "sources"
@@ -35,6 +37,7 @@ const navigation: {
   { id: "overview", label: "Overview", icon: "grid", group: "WORKSPACE" },
   { id: "network", label: "Network explorer", icon: "map" },
   { id: "history", label: "Forecast history", icon: "clock" },
+  { id: "intelligence", label: "Traffic intelligence", icon: "chart" },
   { id: "models", label: "Model lab", icon: "layers" },
   { id: "reports", label: "Reports", icon: "file", group: "MANAGE" },
   { id: "sources", label: "Data sources", icon: "database" },
@@ -44,6 +47,7 @@ const descriptions: Record<View, string> = {
   overview: "A little perspective. A clearer road ahead.",
   network: "Explore the geography behind your forecast.",
   history: "Every observation. Every forecast. The full picture.",
+  intelligence: "Patterns drawn from observed traffic, not assumptions.",
   models: "Know what your model knows. Measure what it misses.",
   reports: "Make your findings useful beyond the dashboard.",
   sources: "Good decisions start with knowing your data.",
@@ -823,6 +827,15 @@ function Workspace({
                     </div>
                   </section>
                 </>
+              )}
+              {view === "intelligence" && (
+                <section className="panel intelligence-panel">
+                  <PanelTitle
+                    title="When the corridor moves"
+                    subtitle="Observed traffic volume by weekday and source-local hour."
+                  />
+                  <TrafficHeatmap />
+                </section>
               )}
               {view === "models" && (
                 <>
