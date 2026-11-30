@@ -112,6 +112,14 @@ class ModelStore:
             return self.path
         return artifact_path(horizon)
 
+    def available_horizons(self) -> list[int]:
+        """Expose only artifacts that have actually been generated locally."""
+        return [
+            horizon
+            for horizon in SUPPORTED_HORIZONS
+            if self.path_for_horizon(horizon).is_file()
+        ]
+
     def load(self, horizon: int = 1) -> None:
         try:
             if horizon not in SUPPORTED_HORIZONS:
@@ -243,6 +251,8 @@ def model_metadata(horizon: int = 1) -> dict[str, Any]:
         "model_version": artifact["model_version"],
         "model_name": artifact["champion"],
         "horizon_hours": artifact["horizon_hours"],
+        "supported_horizons": list(SUPPORTED_HORIZONS),
+        "available_horizons": store.available_horizons(),
         "target": artifact["target"],
         "units": artifact["units"],
         "data_mode": artifact["data_mode"],

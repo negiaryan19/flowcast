@@ -35,11 +35,12 @@ export async function request<T>(
   }
   return response.json() as Promise<T>;
 }
-export async function loadDashboard() {
+export async function loadDashboard(horizon = 1) {
+  const query = `?horizon=${horizon}`;
   const [forecast, history, model] = await Promise.all([
-    request<Forecast>("/api/v1/forecast/latest"),
-    request<HistoryPoint[]>("/api/v1/history?limit=72"),
-    request<ModelMetadata>("/api/v1/model"),
+    request<Forecast>(`/api/v1/forecast/latest${query}`),
+    request<HistoryPoint[]>(`/api/v1/history?limit=72&horizon=${horizon}`),
+    request<ModelMetadata>(`/api/v1/model${query}`),
   ]);
   return { forecast, history, model };
 }

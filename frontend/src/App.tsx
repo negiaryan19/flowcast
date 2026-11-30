@@ -230,7 +230,8 @@ function Workspace({
   const [range, setRange] = useState(48),
     [index, setIndex] = useState(47),
     [playing, setPlaying] = useState(false),
-    [tableQuery, setTableQuery] = useState("");
+    [tableQuery, setTableQuery] = useState(""),
+    [selectedHorizon, setSelectedHorizon] = useState(1);
   const [prefs, setPrefs] = useState<Preferences>(loadPreferences),
     [showDetails, setShowDetails] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null),
@@ -240,11 +241,11 @@ function Workspace({
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(""), 4000);
   };
-  async function refresh() {
+  async function refresh(horizon = selectedHorizon) {
     setLoading(true);
     setError("");
     try {
-      setData(await loadDashboard());
+      setData(await loadDashboard(horizon));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to load forecasts.");
     } finally {
@@ -252,11 +253,11 @@ function Workspace({
     }
   }
   useEffect(() => {
-    void refresh();
+    void refresh(selectedHorizon);
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, []);
+  }, [selectedHorizon]);
   useEffect(() => {
     const change = () => {
       setView(readView());
@@ -467,6 +468,22 @@ function Workspace({
                   {sourceTime(selectedTimestamp, true).split(",")[0]}
                 </span>
               )}
+              <label className="horizon-select">
+                <span>Forecast horizon</span>
+                <select
+                  value={selectedHorizon}
+                  onChange={(event) =>
+                    setSelectedHorizon(Number(event.target.value))
+                  }
+                  aria-label="Forecast horizon"
+                >
+                  {(data?.model.available_horizons ?? [1]).map((horizon) => (
+                    <option key={horizon} value={horizon}>
+                      +{horizon} hour{horizon === 1 ? "" : "s"}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 className="primary-button"
                 onClick={() => {
@@ -654,7 +671,9 @@ function Workspace({
                         <div className="forecast-note">
                           <Icon name="clock" size={17} />
                           <span>
-                            +1 hour forecast horizon
+                            +{data.forecast.horizon_hours} hour
+                            {data.forecast.horizon_hours === 1 ? "" : "s"}{" "}
+                            forecast horizon
                             <br />
                             <small>{sourceTime(selectedTimestamp, true)}</small>
                           </span>

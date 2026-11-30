@@ -172,6 +172,23 @@ button svg {
   font-weight: 550;
   white-space: nowrap;
 }
+.horizon-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #687462;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.horizon-select select {
+  border: 1px solid #dce1d7;
+  border-radius: 7px;
+  padding: 8px 28px 8px 9px;
+  background: #fff;
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 550;
+}
 .primary-button {
   background: var(--dark);
   color: #f7faef;

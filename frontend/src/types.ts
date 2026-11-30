@@ -54,6 +54,8 @@ export type ModelMetadata = {
   model_version: string;
   model_name: string;
   horizon_hours: number;
+  supported_horizons?: number[];
+  available_horizons?: number[];
   target: string;
   units: string;
   data_mode: string;
