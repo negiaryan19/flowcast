@@ -9,7 +9,10 @@ from ml.train import SUPPORTED_HORIZONS, artifact_path, metrics, predict_champio
 
 def test_metrics_are_reported_in_traffic_units() -> None:
     result = metrics(pd.Series([100.0, 200.0]), np.array([110.0, 180.0]))
-    assert result == {"mae": 15.0, "rmse": 15.81}
+    assert result["mae"] == 15.0
+    assert result["rmse"] == 15.81
+    assert result["mse"] == 250.0
+    assert result["wape"] == 10.0
 
 
 def test_baseline_champion_uses_named_baseline_column() -> None:

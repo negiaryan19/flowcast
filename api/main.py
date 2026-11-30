@@ -273,7 +273,7 @@ def latest_forecast(horizon: int = 1) -> ForecastResponse:
     require_supported_horizon(horizon)
     artifact = store.require(horizon)
     champion = artifact["champion"]
-    if champion == "gradient_boosting":
+    if artifact.get("model") is not None:
         row = pd.DataFrame([artifact["latest_features"]], columns=FEATURE_COLUMNS)
         prediction = float(artifact["model"].predict(row)[0])
     else:
@@ -297,10 +297,10 @@ def latest_forecast(horizon: int = 1) -> ForecastResponse:
 def weather_scenario(request: Request, payload: WeatherScenarioRequest) -> WeatherScenarioResponse:
     """Score a bounded weather counterfactual using the loaded model artifact."""
     artifact = store.require()
-    if artifact["champion"] != "gradient_boosting":
+    if artifact.get("model") is None:
         raise HTTPException(
             status_code=409,
-            detail="Weather scenarios require a gradient_boosting model artifact.",
+            detail="Weather scenarios require a trained regression model artifact.",
         )
 
     overrides = payload.model_dump(exclude_none=True)

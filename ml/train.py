@@ -9,10 +9,9 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error
 
 from ml.analysis import data_quality_summary, segment_error_analysis
+from ml.benchmark import candidate_models, fit_and_measure, regression_metrics
 from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_hourly, load_raw
 from ml.download_data import CSV_PATH, download
 
@@ -37,15 +36,12 @@ def report_path(horizon: int) -> Path:
 
 
 def metrics(actual: pd.Series, predicted: np.ndarray | pd.Series) -> dict[str, float]:
-    return {
-        "mae": round(float(mean_absolute_error(actual, predicted)), 2),
-        "rmse": round(float(mean_squared_error(actual, predicted) ** 0.5), 2),
-    }
+    return regression_metrics(actual, np.asarray(predicted))
 
 
 def predict_champion(artifact: dict, frame: pd.DataFrame) -> np.ndarray:
     champion = artifact["champion"]
-    if champion == "gradient_boosting":
+    if artifact.get("model") is not None:
         return artifact["model"].predict(frame[FEATURE_COLUMNS])
     return frame[f"{champion}_baseline"].to_numpy()
 
@@ -60,32 +56,32 @@ def train(horizon: int = 1) -> dict:
     prepared = build_features(hourly, horizon=horizon)
     split = chronological_split(prepared)
 
-    model = HistGradientBoostingRegressor(
-        learning_rate=0.08,
-        max_iter=220,
-        max_leaf_nodes=31,
-        l2_regularization=1.0,
-        random_state=42,
-    )
-    model.fit(split.train[FEATURE_COLUMNS], split.train["target"])
-
     validation_results = {
         "persistence": metrics(
             split.validation["target"], split.validation["persistence_baseline"]
         ),
         "seasonal": metrics(split.validation["target"], split.validation["seasonal_baseline"]),
-        "gradient_boosting": metrics(
-            split.validation["target"], model.predict(split.validation[FEATURE_COLUMNS])
-        ),
     }
+    trained_models: dict[str, object] = {}
+    for name, candidate in candidate_models().items():
+        trained, result = fit_and_measure(
+            candidate,
+            split.train[FEATURE_COLUMNS],
+            split.train["target"],
+            split.validation[FEATURE_COLUMNS],
+            split.validation["target"],
+        )
+        trained_models[name] = trained
+        validation_results[name] = result
     champion = min(validation_results, key=lambda name: validation_results[name]["mae"])
+    champion_model = trained_models.get(champion)
 
     artifact = {
         "schema_version": 1,
         "model_version": f"0.4.0-h{horizon}",
         "trained_at": datetime.now(UTC).isoformat(),
         "champion": champion,
-        "model": model,
+        "model": champion_model,
         "feature_columns": FEATURE_COLUMNS,
         "horizon_hours": horizon,
         "target": "traffic_volume",
@@ -113,7 +109,8 @@ def train(horizon: int = 1) -> dict:
         "persistence": metrics(split.test["target"], split.test["persistence_baseline"]),
         "seasonal": metrics(split.test["target"], split.test["seasonal_baseline"]),
         "gradient_boosting": metrics(
-            split.test["target"], model.predict(split.test[FEATURE_COLUMNS])
+            split.test["target"],
+            trained_models["gradient_boosting"].predict(split.test[FEATURE_COLUMNS]),
         ),
         "champion": metrics(split.test["target"], test_predictions),
     }
