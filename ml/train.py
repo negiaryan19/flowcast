@@ -14,6 +14,7 @@ from ml.analysis import data_quality_summary, segment_error_analysis
 from ml.benchmark import candidate_models, fit_and_measure, regression_metrics
 from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_hourly, load_raw
 from ml.download_data import CSV_PATH, download
+from ml.explain import global_feature_importance
 from ml.intervals import calibrate_intervals
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,6 +129,14 @@ def train(horizon: int = 1) -> dict:
         test_predictions,
     )
     artifact["data_quality"] = data_quality_summary(raw, hourly, prepared)
+    artifact["feature_reference"] = split.train[FEATURE_COLUMNS].median().to_dict()
+    artifact["global_feature_importance"] = (
+        global_feature_importance(
+            champion_model, split.validation[FEATURE_COLUMNS], split.validation["target"]
+        )
+        if champion_model is not None
+        else []
+    )
     artifact["latest_baselines"] = {
         "persistence": float(prepared.iloc[-1]["persistence_baseline"]),
         "seasonal": float(prepared.iloc[-1]["seasonal_baseline"]),
@@ -166,6 +175,7 @@ def train(horizon: int = 1) -> dict:
         "test": test_results,
         "error_analysis": artifact["error_analysis"],
         "prediction_intervals": artifact["prediction_intervals"],
+        "global_feature_importance": artifact["global_feature_importance"],
         "data_quality": artifact["data_quality"],
     }
 
