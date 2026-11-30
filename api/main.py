@@ -23,6 +23,7 @@ from api.auth import COOKIE_NAME, auth_store  # noqa: E402
 from api.auth import router as auth_router  # noqa: E402
 from ml.data import FEATURE_COLUMNS  # noqa: E402
 from ml.scenarios import weather_scenario_features  # noqa: E402
+from ml.train import SUPPORTED_HORIZONS, artifact_path  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -102,12 +103,20 @@ class ModelStore:
         configured = os.getenv("FLOWCAST_MODEL_PATH")
         self.path = path or (Path(configured) if configured else DEFAULT_MODEL_PATH)
         self.artifact: dict[str, Any] | None = None
+        self.artifacts: dict[int, dict[str, Any]] = {}
         self.error: str | None = None
         self.loaded_at: str | None = None
 
-    def load(self) -> None:
+    def path_for_horizon(self, horizon: int) -> Path:
+        if horizon == 1:
+            return self.path
+        return artifact_path(horizon)
+
+    def load(self, horizon: int = 1) -> None:
         try:
-            loaded = joblib.load(self.path)
+            if horizon not in SUPPORTED_HORIZONS:
+                raise ValueError(f"Unsupported horizon: {horizon}")
+            loaded = joblib.load(self.path_for_horizon(horizon))
             required = {
                 "schema_version",
                 "champion",
@@ -118,27 +127,45 @@ class ModelStore:
             missing = required - set(loaded)
             if missing:
                 raise ValueError(f"Model artifact is missing fields: {sorted(missing)}")
-            self.artifact = loaded
+            if loaded.get("horizon_hours") != horizon:
+                raise ValueError(
+                    f"Model artifact horizon does not match requested horizon {horizon}"
+                )
+            self.artifacts[horizon] = loaded
+            if horizon == 1:
+                self.artifact = loaded
             self.error = None
             self.loaded_at = datetime.now(UTC).isoformat()
         except (FileNotFoundError, OSError, ValueError, KeyError) as exc:
-            self.artifact = None
+            self.artifacts.pop(horizon, None)
+            if horizon == 1:
+                self.artifact = None
             self.error = str(exc)
             self.loaded_at = None
 
-    def require(self) -> dict[str, Any]:
-        if self.artifact is None:
-            self.load()
-        if self.artifact is None:
+    def require(self, horizon: int = 1) -> dict[str, Any]:
+        if horizon not in self.artifacts:
+            self.load(horizon)
+        artifact = self.artifacts.get(horizon)
+        if artifact is None:
             raise HTTPException(
                 status_code=503,
-                detail=f"Forecast model is unavailable: {self.error or 'unknown error'}",
+                detail=(
+                    f"Forecast model for the {horizon}-hour horizon is unavailable: "
+                    f"{self.error or 'unknown error'}"
+                ),
             )
-        return self.artifact
+        return artifact
 
 
 store = ModelStore()
 scenario_logs = ScenarioLogStore()
+
+
+def require_supported_horizon(horizon: int) -> None:
+    if horizon not in SUPPORTED_HORIZONS:
+        supported = ", ".join(str(item) for item in SUPPORTED_HORIZONS)
+        raise HTTPException(status_code=422, detail=f"horizon must be one of: {supported}")
 
 
 @asynccontextmanager
@@ -209,8 +236,9 @@ def health() -> HealthResponse:
 
 
 @app.get("/api/v1/model")
-def model_metadata() -> dict[str, Any]:
-    artifact = store.require()
+def model_metadata(horizon: int = 1) -> dict[str, Any]:
+    require_supported_horizon(horizon)
+    artifact = store.require(horizon)
     return {
         "model_version": artifact["model_version"],
         "model_name": artifact["champion"],
@@ -231,8 +259,9 @@ def model_metadata() -> dict[str, Any]:
 
 
 @app.get("/api/v1/forecast/latest", response_model=ForecastResponse)
-def latest_forecast() -> ForecastResponse:
-    artifact = store.require()
+def latest_forecast(horizon: int = 1) -> ForecastResponse:
+    require_supported_horizon(horizon)
+    artifact = store.require(horizon)
     champion = artifact["champion"]
     if champion == "gradient_boosting":
         row = pd.DataFrame([artifact["latest_features"]], columns=FEATURE_COLUMNS)
@@ -324,8 +353,9 @@ def recent_scenarios(request: Request, limit: int = 10) -> list[ScenarioLogEntry
 
 
 @app.get("/api/v1/history", response_model=list[HistoryPoint])
-def history(limit: int = 48) -> list[HistoryPoint]:
+def history(limit: int = 48, horizon: int = 1) -> list[HistoryPoint]:
     if not 1 <= limit <= 72:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 72")
-    artifact = store.require()
+    require_supported_horizon(horizon)
+    artifact = store.require(horizon)
     return [HistoryPoint(**point) for point in artifact["history"][-limit:]]

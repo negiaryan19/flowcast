@@ -105,6 +105,17 @@ def test_history_rejects_unsupported_limit(monkeypatch, tmp_path: Path) -> None:
     assert response.status_code == 422
 
 
+def test_forecast_rejects_unsupported_horizon(monkeypatch, tmp_path: Path) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    joblib.dump(baseline_artifact(), artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+
+    response = TestClient(main.app).get("/api/v1/forecast/latest?horizon=2")
+
+    assert response.status_code == 422
+    assert "1, 3, 6, 12, 24" in response.json()["detail"]
+
+
 def test_model_metadata_exposes_error_analysis(monkeypatch, tmp_path: Path) -> None:
     artifact_path = tmp_path / "model.joblib"
     joblib.dump(baseline_artifact(), artifact_path)
