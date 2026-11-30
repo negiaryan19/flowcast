@@ -116,6 +116,13 @@ class HistoryPoint(BaseModel):
     predicted: float = Field(ge=0)
 
 
+class TrafficPatternPoint(BaseModel):
+    weekday: int = Field(ge=0, le=6)
+    hour: int = Field(ge=0, le=23)
+    mean_volume: float = Field(ge=0)
+    observations: int = Field(ge=1)
+
+
 class ModelStore:
     def __init__(self, path: Path | None = None) -> None:
         configured = os.getenv("FLOWCAST_MODEL_PATH")
@@ -340,6 +347,19 @@ def explain_latest_forecast(horizon: int = 1) -> ForecastExplanation:
             "reference value. They do not establish real-world causation."
         ),
     )
+
+
+@app.get("/api/v1/intelligence/hourly-pattern", response_model=list[TrafficPatternPoint])
+def hourly_traffic_pattern() -> list[TrafficPatternPoint]:
+    """Return observed weekday-hour averages for the represented source corridor."""
+    artifact = store.require()
+    pattern = artifact.get("traffic_patterns")
+    if not pattern:
+        raise HTTPException(
+            status_code=409,
+            detail="This model artifact does not include traffic patterns. Retrain the model.",
+        )
+    return [TrafficPatternPoint(**point) for point in pattern]
 
 
 @app.post("/api/v1/scenarios/weather", response_model=WeatherScenarioResponse)
