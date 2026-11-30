@@ -20,6 +20,7 @@ CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires_at);
 
 CREATE TABLE IF NOT EXISTS scenario_logs (
     id BIGSERIAL PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
     model_version TEXT NOT NULL,
     overrides_json JSONB NOT NULL,
     baseline_prediction DOUBLE PRECISION NOT NULL,
@@ -28,4 +29,5 @@ CREATE TABLE IF NOT EXISTS scenario_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS scenario_logs_created_at_idx ON scenario_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS scenario_logs_user_created_at_idx
+    ON scenario_logs(user_id, created_at DESC);

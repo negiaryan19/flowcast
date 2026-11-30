@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires_at);
 CREATE TABLE IF NOT EXISTS scenario_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
     model_version TEXT NOT NULL,
     overrides_json TEXT NOT NULL,
     baseline_prediction REAL NOT NULL,
@@ -45,7 +46,8 @@ CREATE TABLE IF NOT EXISTS scenario_logs (
     difference REAL NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS scenario_logs_created_at_idx ON scenario_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS scenario_logs_user_created_at_idx
+    ON scenario_logs(user_id, created_at DESC);
 """
 
 
@@ -219,6 +221,7 @@ class ScenarioLogStore:
     def record(
         self,
         *,
+        user_id: str,
         model_version: str,
         overrides: dict[str, float],
         baseline_prediction: float,
@@ -230,9 +233,10 @@ class ScenarioLogStore:
         with self.backend.session() as db:
             db.execute(
                 "INSERT INTO scenario_logs "
-                "(model_version, overrides_json, baseline_prediction, "
-                "scenario_prediction, difference) VALUES (?, ?, ?, ?, ?)",
+                "(user_id, model_version, overrides_json, baseline_prediction, "
+                "scenario_prediction, difference) VALUES (?, ?, ?, ?, ?, ?)",
                 (
+                    user_id,
                     model_version,
                     json.dumps(overrides, sort_keys=True),
                     baseline_prediction,
@@ -241,15 +245,15 @@ class ScenarioLogStore:
                 ),
             )
 
-    def recent(self, limit: int = 10) -> list[dict[str, Any]]:
+    def recent(self, *, user_id: str, limit: int = 10) -> list[dict[str, Any]]:
         if not self.enabled:
             return []
         with self.backend.session() as db:
             rows = db.fetchall(
                 "SELECT id, model_version, overrides_json, baseline_prediction, "
                 "scenario_prediction, difference, created_at "
-                "FROM scenario_logs ORDER BY id DESC LIMIT ?",
-                (limit,),
+                "FROM scenario_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                (user_id, limit),
             )
         results: list[dict[str, Any]] = []
         for row in rows:

@@ -43,7 +43,7 @@ The API documentation is available at `http://localhost:8000/docs` and the dashb
 
 ## Local accounts
 
-Choose **Explore demo workspace** for public historical forecasts, or create a local account with a name, email and password of at least 10 characters. Account data lives in ignored `artifacts/accounts.sqlite3`; `FLOWCAST_AUTH_DB` can override the path. Passwords use salted scrypt and session cookies are HttpOnly. These accounts do not verify email ownership or support password recovery. Traffic endpoints remain public.
+Choose **Explore demo workspace** for public historical forecasts, or create a local account with a name, email and password of at least 10 characters. By default, account data lives in ignored `artifacts/accounts.sqlite3`; `FLOWCAST_AUTH_DB` overrides the SQLite path. Setting `DATABASE_URL` in ignored `.env` switches workspace accounts, sessions and counterfactual weather scenario logs to PostgreSQL (such as Supabase Postgres using [the SQL schema](db/schema.sql)). Passwords use salted scrypt and session cookies are HttpOnly. These accounts do not verify email ownership or support password recovery. Traffic endpoints remain public.
 
 For a future HTTPS deployment, set `FLOWCAST_COOKIE_SECURE=true`, configure `FLOWCAST_ALLOW_ORIGINS` explicitly and use a same-origin reverse proxy for `/api`. The current limiter is process-local and is not a distributed production abuse-control system.
 
