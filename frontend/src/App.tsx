@@ -4,6 +4,7 @@ import { Login } from "./components/Login";
 import { Brand, Icon } from "./components/Icons";
 import type { IconName } from "./components/Icons";
 import { TrafficChart } from "./components/TrafficChart";
+import { ForecastExplanation } from "./components/ForecastExplanation";
 import { WeatherScenario } from "./components/WeatherScenario";
 import {
   downloadFile,
@@ -695,6 +696,9 @@ function Workspace({
                           Explore forecast history
                           <Icon name="clock" size={16} />
                         </button>
+                        <ForecastExplanation
+                          horizon={data.forecast.horizon_hours}
+                        />
                         {showDetails && (
                           <div className="sensor-details">
                             <strong>About this location</strong>

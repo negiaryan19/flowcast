@@ -1,5 +1,6 @@
 import type {
   Forecast,
+  ForecastExplanation,
   HistoryPoint,
   ModelMetadata,
   User,
@@ -62,3 +63,5 @@ export const runWeatherScenario = (overrides: WeatherScenarioInput) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(overrides),
   });
+export const explainForecast = (horizon: number) =>
+  request<ForecastExplanation>(`/api/v1/forecast/explain?horizon=${horizon}`);
