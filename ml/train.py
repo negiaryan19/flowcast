@@ -16,6 +16,7 @@ from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_
 from ml.download_data import CSV_PATH, download
 from ml.explain import global_feature_importance
 from ml.intervals import calibrate_intervals
+from ml.patterns import hourly_weekday_pattern
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPORTED_HORIZONS = (1, 3, 6, 12, 24)
@@ -129,6 +130,7 @@ def train(horizon: int = 1) -> dict:
         test_predictions,
     )
     artifact["data_quality"] = data_quality_summary(raw, hourly, prepared)
+    artifact["traffic_patterns"] = hourly_weekday_pattern(hourly)
     artifact["feature_reference"] = split.train[FEATURE_COLUMNS].median().to_dict()
     artifact["global_feature_importance"] = (
         global_feature_importance(
@@ -177,6 +179,7 @@ def train(horizon: int = 1) -> dict:
         "prediction_intervals": artifact["prediction_intervals"],
         "global_feature_importance": artifact["global_feature_importance"],
         "data_quality": artifact["data_quality"],
+        "traffic_patterns": artifact["traffic_patterns"],
     }
 
     artifact["evaluation_periods"] = report["periods"]
