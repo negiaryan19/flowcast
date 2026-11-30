@@ -30,6 +30,13 @@ export type HistoryPoint = {
   predicted: number;
 };
 
+export type TrafficPatternPoint = {
+  weekday: number;
+  hour: number;
+  mean_volume: number;
+  observations: number;
+};
+
 export type WeatherScenarioInput = Partial<
   Pick<WeatherConditions, "temp" | "rain_1h" | "snow_1h" | "clouds_all">
 >;
