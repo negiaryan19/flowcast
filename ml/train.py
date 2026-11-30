@@ -1,4 +1,4 @@
-"""Train and evaluate the first FlowCast one-hour forecasting model."""
+"""Train leakage-safe traffic forecasting artifacts for supported horizons."""
 
 from __future__ import annotations
 
@@ -17,8 +17,23 @@ from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_
 from ml.download_data import CSV_PATH, download
 
 ROOT = Path(__file__).resolve().parents[1]
-ARTIFACT_PATH = ROOT / "artifacts" / "traffic_volume_1h.joblib"
-REPORT_PATH = ROOT / "reports" / "model_metrics.json"
+SUPPORTED_HORIZONS = (1, 3, 6, 12, 24)
+
+
+def artifact_path(horizon: int) -> Path:
+    """Return the stable artifact location for one supported forecast horizon."""
+    if horizon not in SUPPORTED_HORIZONS:
+        raise ValueError(f"Unsupported horizon: {horizon}. Use one of {SUPPORTED_HORIZONS}.")
+    return ROOT / "artifacts" / f"traffic_volume_{horizon}h.joblib"
+
+
+def report_path(horizon: int) -> Path:
+    """Keep the established 1h report name and version all other reports by horizon."""
+    if horizon == 1:
+        return ROOT / "reports" / "model_metrics.json"
+    if horizon not in SUPPORTED_HORIZONS:
+        raise ValueError(f"Unsupported horizon: {horizon}. Use one of {SUPPORTED_HORIZONS}.")
+    return ROOT / "reports" / f"model_metrics_{horizon}h.json"
 
 
 def metrics(actual: pd.Series, predicted: np.ndarray | pd.Series) -> dict[str, float]:
@@ -35,11 +50,14 @@ def predict_champion(artifact: dict, frame: pd.DataFrame) -> np.ndarray:
     return frame[f"{champion}_baseline"].to_numpy()
 
 
-def train() -> dict:
+def train(horizon: int = 1) -> dict:
+    """Train one model without using any target-time observations as features."""
+    if horizon not in SUPPORTED_HORIZONS:
+        raise ValueError(f"Unsupported horizon: {horizon}. Use one of {SUPPORTED_HORIZONS}.")
     csv_path = CSV_PATH if CSV_PATH.exists() else download()
     raw = load_raw(csv_path)
     hourly = clean_hourly(raw)
-    prepared = build_features(hourly, horizon=1)
+    prepared = build_features(hourly, horizon=horizon)
     split = chronological_split(prepared)
 
     model = HistGradientBoostingRegressor(
@@ -64,12 +82,12 @@ def train() -> dict:
 
     artifact = {
         "schema_version": 1,
-        "model_version": "0.3.0",
+        "model_version": f"0.4.0-h{horizon}",
         "trained_at": datetime.now(UTC).isoformat(),
         "champion": champion,
         "model": model,
         "feature_columns": FEATURE_COLUMNS,
-        "horizon_hours": 1,
+        "horizon_hours": horizon,
         "target": "traffic_volume",
         "units": "vehicles/hour",
         "data_mode": "historical",
@@ -148,14 +166,21 @@ def train() -> dict:
     artifact["evaluation_periods"] = report["periods"]
     artifact["row_counts"] = report["rows"]
 
-    ARTIFACT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(artifact, ARTIFACT_PATH)
-    REPORT_PATH.write_text(json.dumps(report, indent=2) + "\n")
+    model_path = artifact_path(horizon)
+    metrics_path = report_path(horizon)
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(artifact, model_path)
+    metrics_path.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
-    print(f"Saved model artifact: {ARTIFACT_PATH}")
+    print(f"Saved model artifact: {model_path}")
     return report
 
 
+def train_all() -> dict[int, dict]:
+    """Build every supported horizon independently for reproducible comparison."""
+    return {horizon: train(horizon) for horizon in SUPPORTED_HORIZONS}
+
+
 if __name__ == "__main__":
-    train()
+    train_all()
