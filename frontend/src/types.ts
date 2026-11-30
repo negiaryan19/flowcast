@@ -18,6 +18,10 @@ export type Forecast = {
   model_name: string;
   data_mode: string;
   source: string;
+  prediction_intervals: Record<
+    string,
+    { level: number; lower: number; upper: number }
+  >;
 };
 
 export type HistoryPoint = {

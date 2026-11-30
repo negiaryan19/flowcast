@@ -22,6 +22,7 @@ load_local_env()
 from api.auth import COOKIE_NAME, auth_store  # noqa: E402
 from api.auth import router as auth_router  # noqa: E402
 from ml.data import FEATURE_COLUMNS  # noqa: E402
+from ml.intervals import forecast_intervals  # noqa: E402
 from ml.scenarios import weather_scenario_features  # noqa: E402
 from ml.train import SUPPORTED_HORIZONS, artifact_path  # noqa: E402
 
@@ -61,6 +62,7 @@ class ForecastResponse(BaseModel):
     model_name: str
     data_mode: str
     source: str
+    prediction_intervals: dict[str, dict[str, float]] = Field(default_factory=dict)
 
 
 class WeatherScenarioRequest(BaseModel):
@@ -265,6 +267,7 @@ def model_metadata(horizon: int = 1) -> dict[str, Any]:
         "row_counts": artifact.get("row_counts", {}),
         "error_analysis": artifact.get("error_analysis", {}),
         "data_quality": artifact.get("data_quality", {}),
+        "prediction_intervals": artifact.get("prediction_intervals", {}),
     }
 
 
@@ -290,6 +293,9 @@ def latest_forecast(horizon: int = 1) -> ForecastResponse:
         model_name=champion,
         data_mode=artifact["data_mode"],
         source=artifact["source"],
+        prediction_intervals=forecast_intervals(
+            max(0.0, round(prediction, 1)), artifact.get("prediction_intervals", {})
+        ),
     )
 
 
