@@ -11,12 +11,10 @@ import hmac
 import os
 import re
 import secrets
-import sqlite3
 import threading
 import time
 from collections import OrderedDict, deque
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -26,7 +24,15 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
-ROOT = Path(__file__).resolve().parents[1]
+from api.db import (
+    DatabaseBackend,
+    DuplicateKeyError,
+    StorageUnavailableError,
+    load_local_env,
+)
+
+load_local_env()
+
 COOKIE_NAME = "flowcast_session"
 SESSION_SECONDS = 7 * 24 * 60 * 60
 SCRYPT_N = 2**14
@@ -149,55 +155,23 @@ class AttemptLimiter:
 
 
 class AccountStore:
-    def __init__(self, path: Path | None = None) -> None:
-        configured = os.getenv("FLOWCAST_AUTH_DB")
-        default_path = ROOT / "artifacts" / "accounts.sqlite3"
-        self.path = path or (Path(configured) if configured else default_path)
-
-    @contextmanager
-    def connection(self) -> Iterator[sqlite3.Connection]:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.path, timeout=10)
-        connection.row_factory = sqlite3.Row
-        try:
-            connection.execute("PRAGMA foreign_keys = ON")
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    email TEXT NOT NULL UNIQUE,
-                    salt BLOB NOT NULL,
-                    password_hash BLOB NOT NULL,
-                    created_at REAL NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS sessions (
-                    token_hash TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    expires_at REAL NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires_at);
-                """
-            )
-            yield connection
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
+    def __init__(self, path: Path | None = None, database_url: str | None = None) -> None:
+        self.backend = DatabaseBackend(path=path, database_url=database_url)
+        self.path = self.backend.path
+        self.backend_name = self.backend.backend_name
 
     def register(self, payload: RegisterRequest) -> User:
         user = User(id=secrets.token_hex(16), name=payload.name, email=payload.email)
         salt = secrets.token_bytes(16)
         digest = password_digest(payload.password.get_secret_value(), salt)
         try:
-            with self.connection() as connection:
-                connection.execute(
-                    "INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)",
+            with self.backend.session() as db:
+                db.execute(
+                    "INSERT INTO users (id, name, email, salt, password_hash, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
                     (user.id, user.name, user.email, salt, digest, time.time()),
                 )
-        except sqlite3.IntegrityError as exc:
+        except DuplicateKeyError as exc:
             raise HTTPException(
                 status_code=409,
                 detail="An account already uses this email. Sign in instead.",
@@ -205,28 +179,29 @@ class AccountStore:
         return user
 
     def authenticate(self, payload: LoginRequest) -> User:
-        with self.connection() as connection:
-            record = connection.execute(
-                "SELECT * FROM users WHERE email = ?", (payload.email,)
-            ).fetchone()
+        with self.backend.session() as db:
+            record = db.fetchone(
+                "SELECT id, name, email, salt, password_hash FROM users WHERE email = ?",
+                (payload.email,),
+            )
         # Run the same expensive operation for unknown and known email addresses.
-        salt = record["salt"] if record else bytes(16)
+        salt = bytes(record["salt"]) if record else bytes(16)
         digest = password_digest(payload.password.get_secret_value(), salt)
-        expected = record["password_hash"] if record else bytes(32)
+        expected = bytes(record["password_hash"]) if record else bytes(32)
         if not hmac.compare_digest(digest, expected) or record is None:
             raise HTTPException(status_code=401, detail="Email or password is incorrect.")
         return User(id=record["id"], name=record["name"], email=record["email"])
 
     def create_session(self, user: User, old_token: str | None) -> str:
         token = secrets.token_urlsafe(32)
-        with self.connection() as connection:
-            connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (time.time(),))
+        with self.backend.session() as db:
+            db.execute("DELETE FROM sessions WHERE expires_at <= ?", (time.time(),))
             if old_token:
-                connection.execute(
+                db.execute(
                     "DELETE FROM sessions WHERE token_hash = ?", (session_digest(old_token),)
                 )
-            connection.execute(
-                "INSERT INTO sessions VALUES (?, ?, ?)",
+            db.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
                 (session_digest(token), user.id, time.time() + SESSION_SECONDS),
             )
         return token
@@ -234,20 +209,20 @@ class AccountStore:
     def current_user(self, token: str | None) -> User | None:
         if not token or len(token) > 128:
             return None
-        with self.connection() as connection:
-            connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (time.time(),))
-            record = connection.execute(
+        with self.backend.session() as db:
+            db.execute("DELETE FROM sessions WHERE expires_at <= ?", (time.time(),))
+            record = db.fetchone(
                 "SELECT u.id, u.name, u.email FROM users u "
                 "JOIN sessions s ON s.user_id = u.id "
                 "WHERE s.token_hash = ? AND s.expires_at > ?",
                 (session_digest(token), time.time()),
-            ).fetchone()
+            )
         return User(**dict(record)) if record else None
 
     def logout(self, token: str | None) -> None:
         if token and len(token) <= 128:
-            with self.connection() as connection:
-                connection.execute(
+            with self.backend.session() as db:
+                db.execute(
                     "DELETE FROM sessions WHERE token_hash = ?", (session_digest(token),)
                 )
 
@@ -298,7 +273,7 @@ def register(payload: RegisterRequest, request: Request, response: Response) -> 
     try:
         user = auth_store.register(payload)
         set_session(response, request, user)
-    except sqlite3.Error as exc:
+    except StorageUnavailableError as exc:
         raise HTTPException(503, "Account storage is temporarily unavailable.") from exc
     return SessionResponse(user=user)
 
@@ -309,7 +284,7 @@ def login(payload: LoginRequest, request: Request, response: Response) -> Sessio
     try:
         user = auth_store.authenticate(payload)
         set_session(response, request, user)
-    except sqlite3.Error as exc:
+    except StorageUnavailableError as exc:
         raise HTTPException(503, "Account storage is temporarily unavailable.") from exc
     return SessionResponse(user=user)
 
@@ -319,7 +294,7 @@ def me(request: Request, response: Response) -> SessionResponse:
     response.headers["Cache-Control"] = "no-store"
     try:
         return SessionResponse(user=auth_store.current_user(request.cookies.get(COOKIE_NAME)))
-    except sqlite3.Error as exc:
+    except StorageUnavailableError as exc:
         raise HTTPException(503, "Account storage is temporarily unavailable.") from exc
 
 
@@ -328,7 +303,7 @@ def logout(request: Request, response: Response) -> SessionResponse:
     prepare_mutation(request, throttle=False)
     try:
         auth_store.logout(request.cookies.get(COOKIE_NAME))
-    except sqlite3.Error as exc:
+    except StorageUnavailableError as exc:
         raise HTTPException(503, "Account storage is temporarily unavailable.") from exc
     response.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="strict")
     response.headers["Cache-Control"] = "no-store"

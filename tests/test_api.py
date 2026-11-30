@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 from sklearn.dummy import DummyRegressor
 
 from api import main
+from api.auth import User
+from api.db import DatabaseBackend, ScenarioLogStore, StorageUnavailableError
 
 
 def baseline_artifact() -> dict:
@@ -46,6 +48,18 @@ def baseline_artifact() -> dict:
 
 def use_artifact(monkeypatch, path: Path) -> None:
     monkeypatch.setattr(main, "store", main.ModelStore(path))
+
+
+def scenario_log_store(tmp_path: Path, *user_ids: str) -> ScenarioLogStore:
+    backend = DatabaseBackend(path=tmp_path / "logs.sqlite3")
+    with backend.session() as db:
+        for user_id in user_ids:
+            db.execute(
+                "INSERT INTO users (id, name, email, salt, password_hash, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, "Analyst", f"{user_id}@example.test", bytes(16), bytes(32), 0),
+            )
+    return ScenarioLogStore(backend, enabled=True)
 
 
 def test_health_reports_missing_artifact(monkeypatch, tmp_path: Path) -> None:
@@ -136,3 +150,108 @@ def test_weather_scenario_requires_an_override(monkeypatch, tmp_path: Path) -> N
 
     assert response.status_code == 422
     assert "at least one" in response.json()["detail"]
+
+
+def test_weather_scenario_logs_and_lists_recent_runs(monkeypatch, tmp_path: Path) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    artifact = baseline_artifact()
+    artifact["champion"] = "gradient_boosting"
+    model = DummyRegressor(strategy="constant", constant=1010.0)
+    model.fit(pd.DataFrame({"volume_now": [1.0]}), [1010.0])
+    artifact["model"] = model
+    joblib.dump(artifact, artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+    monkeypatch.setattr(
+        main,
+        "scenario_logs",
+        scenario_log_store(tmp_path, "user-1"),
+    )
+    monkeypatch.setattr(
+        main.auth_store,
+        "current_user",
+        lambda _token: User(id="user-1", name="Analyst", email="analyst@example.test"),
+    )
+
+    client = TestClient(main.app)
+    post_response = client.post("/api/v1/scenarios/weather", json={"rain_1h": 8})
+    recent_response = client.get("/api/v1/scenarios/recent?limit=5")
+
+    assert post_response.status_code == 200
+    assert recent_response.status_code == 200
+    assert len(recent_response.json()) == 1
+    assert recent_response.json()[0]["overrides"] == {"rain_1h": 8.0}
+
+
+def test_weather_scenario_survives_scenario_log_outage(monkeypatch, tmp_path: Path) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    artifact = baseline_artifact()
+    artifact["champion"] = "gradient_boosting"
+    model = DummyRegressor(strategy="constant", constant=1010.0)
+    model.fit(pd.DataFrame({"volume_now": [1.0]}), [1010.0])
+    artifact["model"] = model
+    joblib.dump(artifact, artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+
+    class BrokenLogStore:
+        def record(self, **_kwargs) -> None:
+            raise StorageUnavailableError("offline")
+
+        def recent(self, *, user_id: str, limit: int = 10):
+            raise StorageUnavailableError("offline")
+
+    monkeypatch.setattr(main, "scenario_logs", BrokenLogStore())
+    monkeypatch.setattr(
+        main.auth_store,
+        "current_user",
+        lambda _token: User(id="user-1", name="Analyst", email="analyst@example.test"),
+    )
+    client = TestClient(main.app)
+
+    assert client.post("/api/v1/scenarios/weather", json={"rain_1h": 8}).status_code == 200
+    assert client.get("/api/v1/scenarios/recent").status_code == 503
+
+
+def test_recent_scenarios_are_isolated_by_authenticated_user(
+    monkeypatch, tmp_path: Path
+) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    artifact = baseline_artifact()
+    artifact["champion"] = "gradient_boosting"
+    model = DummyRegressor(strategy="constant", constant=1010.0)
+    model.fit(pd.DataFrame({"volume_now": [1.0]}), [1010.0])
+    artifact["model"] = model
+    joblib.dump(artifact, artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+    monkeypatch.setattr(
+        main,
+        "scenario_logs",
+        scenario_log_store(tmp_path, "user-a", "user-b"),
+    )
+    active_user = {"id": "user-a"}
+    monkeypatch.setattr(
+        main.auth_store,
+        "current_user",
+        lambda _token: User(
+            id=active_user["id"], name="Analyst", email=f"{active_user['id']}@example.test"
+        ),
+    )
+    client = TestClient(main.app)
+
+    assert client.post("/api/v1/scenarios/weather", json={"rain_1h": 8}).status_code == 200
+    active_user["id"] = "user-b"
+    assert client.get("/api/v1/scenarios/recent").json() == []
+    assert client.post("/api/v1/scenarios/weather", json={"clouds_all": 90}).status_code == 200
+    assert client.get("/api/v1/scenarios/recent").json()[0]["overrides"] == {"clouds_all": 90.0}
+
+
+def test_recent_scenarios_requires_a_signed_in_user(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(
+        main,
+        "scenario_logs",
+        scenario_log_store(tmp_path, "user-1"),
+    )
+    monkeypatch.setattr(main.auth_store, "current_user", lambda _token: None)
+
+    response = TestClient(main.app).get("/api/v1/scenarios/recent")
+
+    assert response.status_code == 401

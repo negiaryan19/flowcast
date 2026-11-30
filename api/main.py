@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -14,9 +15,16 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from api.auth import router as auth_router
-from ml.data import FEATURE_COLUMNS
-from ml.scenarios import weather_scenario_features
+from api.db import ScenarioLogStore, StorageUnavailableError, load_local_env
+
+load_local_env()
+
+from api.auth import COOKIE_NAME, auth_store  # noqa: E402
+from api.auth import router as auth_router  # noqa: E402
+from ml.data import FEATURE_COLUMNS  # noqa: E402
+from ml.scenarios import weather_scenario_features  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL_PATH = ROOT / "artifacts" / "traffic_volume_1h.joblib"
@@ -28,6 +36,7 @@ class HealthResponse(BaseModel):
     service_version: str = "0.3.0"
     model_version: str | None = None
     model_loaded_at: str | None = None
+    database_backend: str = "sqlite"
     detail: str | None = None
 
 
@@ -70,6 +79,16 @@ class WeatherScenarioResponse(BaseModel):
     units: str
     model_version: str
     disclaimer: str
+
+
+class ScenarioLogEntry(BaseModel):
+    id: int
+    model_version: str
+    overrides: dict[str, float]
+    baseline_prediction: float = Field(ge=0)
+    scenario_prediction: float = Field(ge=0)
+    difference: float
+    created_at: str
 
 
 class HistoryPoint(BaseModel):
@@ -119,6 +138,7 @@ class ModelStore:
 
 
 store = ModelStore()
+scenario_logs = ScenarioLogStore()
 
 
 @asynccontextmanager
@@ -169,6 +189,7 @@ def health() -> HealthResponse:
             model_ready=True,
             model_version=store.artifact.get("model_version"),
             model_loaded_at=store.loaded_at,
+            database_backend=auth_store.backend_name,
         )
     store.load()
     if store.artifact is not None:
@@ -177,8 +198,14 @@ def health() -> HealthResponse:
             model_ready=True,
             model_version=store.artifact.get("model_version"),
             model_loaded_at=store.loaded_at,
+            database_backend=auth_store.backend_name,
         )
-    return HealthResponse(status="degraded", model_ready=False, detail=store.error)
+    return HealthResponse(
+        status="degraded",
+        model_ready=False,
+        database_backend=auth_store.backend_name,
+        detail=store.error,
+    )
 
 
 @app.get("/api/v1/model")
@@ -228,7 +255,7 @@ def latest_forecast() -> ForecastResponse:
 
 
 @app.post("/api/v1/scenarios/weather", response_model=WeatherScenarioResponse)
-def weather_scenario(request: WeatherScenarioRequest) -> WeatherScenarioResponse:
+def weather_scenario(request: Request, payload: WeatherScenarioRequest) -> WeatherScenarioResponse:
     """Score a bounded weather counterfactual using the loaded model artifact."""
     artifact = store.require()
     if artifact["champion"] != "gradient_boosting":
@@ -237,7 +264,7 @@ def weather_scenario(request: WeatherScenarioRequest) -> WeatherScenarioResponse
             detail="Weather scenarios require a gradient_boosting model artifact.",
         )
 
-    overrides = request.model_dump(exclude_none=True)
+    overrides = payload.model_dump(exclude_none=True)
     if not overrides:
         raise HTTPException(status_code=422, detail="Provide at least one weather override.")
     try:
@@ -253,10 +280,25 @@ def weather_scenario(request: WeatherScenarioRequest) -> WeatherScenarioResponse
     )
     baseline = max(0.0, round(baseline, 1))
     scenario = max(0.0, round(scenario, 1))
+    difference = round(scenario - baseline, 1)
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user:
+        try:
+            scenario_logs.record(
+                user_id=user.id,
+                model_version=artifact["model_version"],
+                overrides=overrides,
+                baseline_prediction=baseline,
+                scenario_prediction=scenario,
+                difference=difference,
+            )
+        except StorageUnavailableError:
+            logger.warning("Unable to persist weather scenario log; returning prediction anyway.")
+
     return WeatherScenarioResponse(
         baseline_prediction=baseline,
         scenario_prediction=scenario,
-        difference=round(scenario - baseline, 1),
+        difference=difference,
         overrides=overrides,
         units=artifact["units"],
         model_version=artifact["model_version"],
@@ -265,6 +307,20 @@ def weather_scenario(request: WeatherScenarioRequest) -> WeatherScenarioResponse
             "calendar and traffic-history features fixed; it is not a weather forecast."
         ),
     )
+
+
+@app.get("/api/v1/scenarios/recent", response_model=list[ScenarioLogEntry])
+def recent_scenarios(request: Request, limit: int = 10) -> list[ScenarioLogEntry]:
+    if not 1 <= limit <= 50:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 50")
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to view saved scenarios.")
+    try:
+        entries = scenario_logs.recent(user_id=user.id, limit=limit)
+        return [ScenarioLogEntry(**entry) for entry in entries]
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Scenario storage is temporarily unavailable.") from exc
 
 
 @app.get("/api/v1/history", response_model=list[HistoryPoint])
