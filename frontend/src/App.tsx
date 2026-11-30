@@ -344,6 +344,7 @@ function Workspace({
   );
   const selectedTimestamp =
     current?.timestamp ?? data?.forecast.target_time ?? "";
+  const interval90 = data?.forecast.prediction_intervals["90"];
   return (
     <div className="workspace">
       <a className="skip-link" href="#main-content">
@@ -651,6 +652,15 @@ function Workspace({
                           )}
                           <span>vehicles / hour</span>
                         </div>
+                        {interval90 && (
+                          <div className="forecast-interval">
+                            <span>90% prediction interval</span>
+                            <strong>
+                              {num(interval90.lower)}–{num(interval90.upper)}{" "}
+                              veh/h
+                            </strong>
+                          </div>
+                        )}
                         <div className="forecast-compare">
                           <span>
                             Observed<strong>{num(current?.actual ?? 0)}</strong>

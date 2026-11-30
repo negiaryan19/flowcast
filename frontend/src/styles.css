@@ -1321,6 +1321,23 @@ button svg {
   margin: 23px 0 18px;
   line-height: 1;
 }
+.forecast-interval {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 13px 0 3px;
+  padding: 9px 0;
+  border-top: 1px solid #e8ede1;
+  border-bottom: 1px solid #e8ede1;
+  color: #7c886f;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.forecast-interval strong {
+  color: #536c35;
+  font: 500 0.6875rem var(--mono);
+}
 .selected-volume > span {
   font-size: 0.75rem;
   font-weight: 400;
