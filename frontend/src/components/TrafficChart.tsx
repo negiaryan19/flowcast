@@ -6,12 +6,18 @@ type Props = {
   selected?: number;
   onSelect?: (i: number) => void;
   compact?: boolean;
+  horizon?: number;
+  intervalQuantile?: number;
+  intervalLevel?: string;
 };
 export function TrafficChart({
   points,
   selected,
   onSelect,
   compact = false,
+  horizon = 1,
+  intervalQuantile = 0,
+  intervalLevel = "90",
 }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const id = useId().replaceAll(":", "");
@@ -28,7 +34,9 @@ export function TrafficChart({
   const max = Math.max(
     1000,
     Math.ceil(
-      Math.max(...points.flatMap((p) => [p.actual, p.predicted])) / 1000,
+      Math.max(
+        ...points.flatMap((p) => [p.actual, p.predicted + intervalQuantile]),
+      ) / 1000,
     ) * 1000,
   );
   const stamps = points.map((p) => Date.parse(p.timestamp + "Z")),
@@ -39,6 +47,22 @@ export function TrafficChart({
     y = (v: number) => top + (1 - v / max) * (h - top - bottom);
   const path = (key: "actual" | "predicted") =>
     points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p[key])}`).join(" ");
+  const bandPath =
+    intervalQuantile > 0
+      ? [
+          ...points.map(
+            (p, i) =>
+              `${i ? "L" : "M"}${x(i)},${y(Math.min(max, p.predicted + intervalQuantile))}`,
+          ),
+          ...[...points]
+            .reverse()
+            .map(
+              (p, idx) =>
+                `L${x(points.length - 1 - idx)},${y(Math.max(0, p.predicted - intervalQuantile))}`,
+            ),
+          "Z",
+        ].join(" ")
+      : "";
   const focus = Math.max(
       0,
       Math.min(points.length - 1, hover ?? selected ?? points.length - 1),
@@ -55,6 +79,16 @@ export function TrafficChart({
           <i className="legend-dot predicted" />
           Forecast <strong>{number(point.predicted)}</strong>
         </span>
+        {intervalQuantile > 0 && (
+          <span className="chart-band-legend">
+            <i className="legend-band" />
+            {intervalLevel}% band{" "}
+            <strong>
+              {number(Math.max(0, point.predicted - intervalQuantile))}–
+              {number(point.predicted + intervalQuantile)}
+            </strong>
+          </span>
+        )}
         <small>{sourceTime(point.timestamp, true)} · source local</small>
       </div>
       <svg
@@ -100,6 +134,7 @@ export function TrafficChart({
             </text>
           </g>
         ))}
+        {bandPath && <path d={bandPath} className="uncertainty-band" />}
         <path
           d={`${path("actual")} L${x(points.length - 1)},${h - bottom} L${left},${h - bottom} Z`}
           fill={`url(#${id})`}
@@ -162,7 +197,9 @@ export function TrafficChart({
       </svg>
       <div className="chart-footnote">
         <span>Volume · vehicles / hour</span>
-        <span>Forecast horizon +1 hour</span>
+        <span>
+          Forecast horizon +{horizon} hour{horizon === 1 ? "" : "s"}
+        </span>
       </div>
     </div>
   );
