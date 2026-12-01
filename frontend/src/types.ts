@@ -37,9 +37,73 @@ export type TrafficPatternPoint = {
   observations: number;
 };
 
+export type TrafficPatternSummary = {
+  observed_hours: number;
+  mean_volume: number;
+  median_volume: number;
+  p90_volume: number;
+  peak_hour: number;
+  peak_hour_mean: number;
+  quietest_hour: number;
+  quietest_hour_mean: number;
+  weekday_mean: number;
+  weekend_mean: number;
+  holiday_mean: number;
+  non_holiday_mean: number;
+};
+
+export type TrafficSummaryResponse = {
+  source: string;
+  source_period: { start: string; end: string };
+  location: Location;
+  summary: TrafficPatternSummary;
+};
+
+export type AnomalySignal = {
+  feature: string;
+  value: number;
+  reference: number;
+  difference: number;
+};
+
+export type TrafficAnomaly = {
+  timestamp: string;
+  actual: number;
+  predicted: number;
+  is_anomaly: boolean;
+  normality_score: number;
+  z_score?: number | null;
+  method?: string;
+  severity: string;
+  signals: AnomalySignal[];
+};
+
+export type TrafficAlert = {
+  id: string;
+  kind: string;
+  severity: string;
+  title: string;
+  detail: string;
+  timestamp: string;
+  read: boolean;
+};
+
+export type TrafficAlertResponse = {
+  evaluated_at: string;
+  alerts: TrafficAlert[];
+  unread_count: number;
+  disclaimer: string;
+};
+
+export type AlertPreferences = {
+  volume_threshold: number;
+  uncertainty_width_threshold: number;
+  dismissed_ids: string[];
+};
+
 export type WeatherScenarioInput = Partial<
   Pick<WeatherConditions, "temp" | "rain_1h" | "snow_1h" | "clouds_all">
->;
+> & { name?: string };
 
 export type WeatherConditions = {
   temp: number;
@@ -52,10 +116,22 @@ export type WeatherScenario = {
   baseline_prediction: number;
   scenario_prediction: number;
   difference: number;
-  overrides: WeatherScenarioInput;
+  overrides: Record<string, number>;
+  warnings: string[];
   units: string;
   model_version: string;
   disclaimer: string;
+};
+
+export type ScenarioLogEntry = {
+  id: number;
+  name: string;
+  model_version: string;
+  overrides: Record<string, number>;
+  baseline_prediction: number;
+  scenario_prediction: number;
+  difference: number;
+  created_at: string;
 };
 
 export type ForecastExplanation = {
@@ -71,8 +147,126 @@ export type ForecastExplanation = {
   disclaimer: string;
 };
 
-type Metric = { mae: number; rmse: number };
+export type ShapForecastExplanation = {
+  horizon_hours: number;
+  base_value: number;
+  predicted_volume: number;
+  contributions: Array<{
+    feature: string;
+    value: number;
+    shap_value: number;
+  }>;
+  summary: string;
+  disclaimer: string;
+};
+
+type Metric = {
+  mae: number;
+  rmse: number;
+  mse?: number;
+  r2?: number;
+  wape?: number;
+  training_seconds?: number;
+  inference_ms?: number;
+  artifact_kb?: number;
+};
 type SegmentMetric = Metric & { observations: number };
+
+export type ModelDiagnostics = {
+  residual_summary: {
+    mean_residual: number;
+    median_residual: number;
+    p95_abs_error: number;
+    underprediction_rate_pct: number;
+    overprediction_rate_pct: number;
+  };
+  hourly_error: Array<{
+    hour: number;
+    observations: number;
+    mae: number;
+    rmse: number;
+  }>;
+  weekday_error: Array<{
+    weekday: number;
+    observations: number;
+    mae: number;
+    rmse: number;
+  }>;
+  holiday_error: Record<string, SegmentMetric>;
+  volume_regime_error: Record<string, SegmentMetric>;
+  worst_cases: Array<{
+    timestamp: string;
+    actual: number;
+    predicted: number;
+    error: number;
+    abs_error: number;
+  }>;
+};
+
+export type DriftFeature = {
+  feature: string;
+  train_mean: number;
+  test_mean: number;
+  z_shift: number;
+  psi: number;
+  status: string;
+};
+
+export type MonitoringReport = {
+  monitoring_mode: string;
+  prediction_drift?: {
+    train_mean: number;
+    test_mean: number;
+    z_shift: number;
+    psi: number;
+  };
+  error_drift?: {
+    validation_mae: number;
+    test_mae: number;
+    delta_mae: number;
+  };
+  feature_drift?: DriftFeature[];
+  disclaimer?: string;
+};
+
+export type SystemMonitoring = {
+  service_version: string;
+  database_backend: string;
+  copilot_configured: boolean;
+  horizon_hours: number;
+  available_horizons: number[];
+  model_version: string;
+  champion: string;
+  artifact_size_kb?: number | null;
+  trained_at?: string;
+  latest_issue_time?: string;
+  monitoring: MonitoringReport;
+  evaluation: {
+    validation: Record<string, Metric>;
+    test: Record<string, Metric>;
+  };
+};
+
+export type CopilotStatus = {
+  configured: boolean;
+  provider: string;
+  tools: string[];
+  detail: string;
+};
+
+export type CopilotMessage = {
+  id?: number;
+  role: "user" | "assistant";
+  content: string;
+  tools_used: string[];
+  created_at?: string;
+};
+
+export type CopilotChatResponse = {
+  answer: string;
+  tools_used: string[];
+  model: string;
+};
 
 export type ModelMetadata = {
   model_version: string;
@@ -94,7 +288,21 @@ export type ModelMetadata = {
   evaluation_periods?: Record<string, string[]>;
   row_counts?: Record<string, number>;
   error_analysis?: Record<string, SegmentMetric>;
+  diagnostics?: ModelDiagnostics;
+  monitoring?: MonitoringReport;
   data_quality?: Record<string, number>;
+  prediction_intervals?: Record<
+    string,
+    {
+      level: number;
+      quantile: number;
+      test_coverage: number;
+      mean_width: number;
+    }
+  >;
+  global_feature_importance?: Array<{ feature: string; mae_increase: number }>;
+  traffic_pattern_summary?: TrafficPatternSummary;
+  artifact_size_kb?: number | null;
 };
 
 export type User = { id: number | string; name: string; email: string };
