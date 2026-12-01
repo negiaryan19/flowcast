@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ml.analysis import data_quality_summary, segment_error_analysis
+from ml.anomaly import fit_anomaly_detector, score_anomalies
 from ml.benchmark import JOBLIB_COMPRESSION, candidate_models, fit_and_measure, regression_metrics
 from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_hourly, load_raw
 from ml.download_data import CSV_PATH, download
@@ -141,6 +142,16 @@ def train(horizon: int = 1) -> dict:
         if champion_model is not None
         else []
     )
+    anomaly_detector = fit_anomaly_detector(split.train)
+    artifact["anomaly_detector"] = anomaly_detector
+    anomaly_feature_reference = split.train[
+        ["volume_now", "volume_lag_24h", "volume_lag_168h", "rain_1h", "snow_1h"]
+    ].median().to_dict()
+    artifact["anomaly_feature_reference"] = anomaly_feature_reference
+    artifact["anomaly_training_period"] = [
+        str(split.train.index.min()),
+        str(split.train.index.max()),
+    ]
     artifact["latest_baselines"] = {
         "persistence": float(prepared.iloc[-1]["persistence_baseline"]),
         "seasonal": float(prepared.iloc[-1]["seasonal_baseline"]),
@@ -148,14 +159,20 @@ def train(horizon: int = 1) -> dict:
 
     history = split.test.tail(72).copy()
     history_predictions = predict_champion(artifact, history)
+    anomaly_scores = score_anomalies(anomaly_detector, history, anomaly_feature_reference)
     artifact["history"] = [
         {
             "timestamp": target_time.isoformat(),
             "actual": round(float(actual), 1),
             "predicted": round(float(predicted), 1),
+            "anomaly": anomaly,
         }
-        for target_time, actual, predicted in zip(
-            history["target_time"], history["target"], history_predictions, strict=True
+        for target_time, actual, predicted, anomaly in zip(
+            history["target_time"],
+            history["target"],
+            history_predictions,
+            anomaly_scores,
+            strict=True,
         )
     ]
 
@@ -182,6 +199,7 @@ def train(horizon: int = 1) -> dict:
         "global_feature_importance": artifact["global_feature_importance"],
         "data_quality": artifact["data_quality"],
         "traffic_patterns": artifact["traffic_patterns"],
+        "anomaly_training_period": artifact["anomaly_training_period"],
     }
 
     artifact["evaluation_periods"] = report["periods"]

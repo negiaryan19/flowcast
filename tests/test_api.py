@@ -137,6 +137,16 @@ def test_model_metadata_exposes_error_analysis(monkeypatch, tmp_path: Path) -> N
     assert response.json()["error_analysis"]["peak_weekday"]["mae"] == 42.0
 
 
+def test_anomalies_require_anomaly_ready_artifact(monkeypatch, tmp_path: Path) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    joblib.dump(baseline_artifact(), artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+
+    response = TestClient(main.app).get("/api/v1/intelligence/anomalies")
+
+    assert response.status_code == 409
+
+
 def test_weather_scenario_scores_valid_weather_override(monkeypatch, tmp_path: Path) -> None:
     artifact_path = tmp_path / "model.joblib"
     artifact = baseline_artifact()

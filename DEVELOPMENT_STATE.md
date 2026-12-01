@@ -22,7 +22,7 @@ The current local artifact predates the multi-horizon, interval, explanation, an
 ## Next implementation priorities
 
 1. Train and review every horizon artifact; publish measured results.
-2. Add residual diagnostics and anomaly detection.
+2. Add residual diagnostics and anomaly detection. **Completed:** the Isolation Forest is fitted only on the chronological training split and exposes held-out anomaly scores after retraining.
 3. Add traffic alert preferences after a user-preferences data model is complete.
 4. Add browser acceptance tests and deployment smoke checks.
 
