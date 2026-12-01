@@ -16,6 +16,7 @@ import time
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -246,15 +247,27 @@ def check_origin(request: Request) -> None:
         raise HTTPException(status_code=403, detail="This origin cannot change your session.")
 
 
+def _cookie_security() -> tuple[bool, Literal["lax", "strict", "none"]]:
+    secure = os.getenv("FLOWCAST_COOKIE_SECURE", "false").lower() == "true"
+    raw_samesite = os.getenv("FLOWCAST_COOKIE_SAMESITE", "strict").strip().lower()
+    if raw_samesite not in {"lax", "strict", "none"}:
+        raw_samesite = "strict"
+    # Browsers reject SameSite=None cookies over insecure HTTP.
+    if raw_samesite == "none" and not secure:
+        raw_samesite = "strict"
+    return secure, raw_samesite  # type: ignore[return-value]
+
+
 def set_session(response: Response, request: Request, user: User) -> None:
     token = auth_store.create_session(user, request.cookies.get(COOKIE_NAME))
+    secure, samesite = _cookie_security()
     response.set_cookie(
         COOKIE_NAME,
         token,
         max_age=SESSION_SECONDS,
         httponly=True,
-        secure=os.getenv("FLOWCAST_COOKIE_SECURE", "false").lower() == "true",
-        samesite="strict",
+        secure=secure,
+        samesite=samesite,
         path="/",
     )
     response.headers["Cache-Control"] = "no-store"
@@ -305,6 +318,7 @@ def logout(request: Request, response: Response) -> SessionResponse:
         auth_store.logout(request.cookies.get(COOKIE_NAME))
     except StorageUnavailableError as exc:
         raise HTTPException(503, "Account storage is temporarily unavailable.") from exc
-    response.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="strict")
+    secure, samesite = _cookie_security()
+    response.delete_cookie(COOKIE_NAME, path="/", httponly=True, secure=secure, samesite=samesite)
     response.headers["Cache-Control"] = "no-store"
     return SessionResponse(user=None)

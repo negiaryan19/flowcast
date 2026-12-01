@@ -121,3 +121,18 @@ def test_secure_cookie_can_be_enabled(client: TestClient, monkeypatch) -> None:
     monkeypatch.setenv("FLOWCAST_COOKIE_SECURE", "true")
     response = client.post("/api/v1/auth/register", json=REGISTRATION)
     assert "; Secure" in response.headers["set-cookie"]
+
+
+def test_cookie_samesite_requires_secure_for_none(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setenv("FLOWCAST_COOKIE_SAMESITE", "none")
+    monkeypatch.setenv("FLOWCAST_COOKIE_SECURE", "false")
+    insecure = client.post("/api/v1/auth/register", json=REGISTRATION)
+    assert "SameSite=strict" in insecure.headers["set-cookie"]
+
+    monkeypatch.setenv("FLOWCAST_COOKIE_SECURE", "true")
+    cross_site = client.post(
+        "/api/v1/auth/login",
+        json={"email": REGISTRATION["email"], "password": REGISTRATION["password"]},
+    )
+    assert "SameSite=none" in cross_site.headers["set-cookie"]
+    assert "; Secure" in cross_site.headers["set-cookie"]
