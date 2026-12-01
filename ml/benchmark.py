@@ -21,8 +21,9 @@ def candidate_models() -> dict[str, object]:
         "linear_regression": LinearRegression(),
         "ridge": Ridge(alpha=10.0),
         "random_forest": RandomForestRegressor(
-            n_estimators=160,
-            min_samples_leaf=2,
+            n_estimators=80,
+            max_depth=14,
+            min_samples_leaf=4,
             n_jobs=-1,
             random_state=42,
         ),
@@ -75,3 +76,20 @@ def fit_and_measure(
         }
     )
     return model, result
+
+
+def evaluate_models_on_test(
+    models: dict[str, object],
+    test_features: pd.DataFrame,
+    test_target: pd.Series,
+) -> dict[str, dict[str, float]]:
+    """Measure held-out test performance across already-selected models."""
+    results: dict[str, dict[str, float]] = {}
+    for name, fitted in models.items():
+        started = perf_counter()
+        predicted = fitted.predict(test_features)  # type: ignore[attr-defined]
+        inference_ms = (perf_counter() - started) * 1000
+        metrics_row = regression_metrics(test_target, np.asarray(predicted))
+        metrics_row["inference_ms"] = round(inference_ms, 4)
+        results[name] = metrics_row
+    return results
