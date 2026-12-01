@@ -12,12 +12,19 @@ import pandas as pd
 
 from ml.analysis import data_quality_summary, segment_error_analysis
 from ml.anomaly import fit_anomaly_detector, score_anomalies
-from ml.benchmark import JOBLIB_COMPRESSION, candidate_models, fit_and_measure, regression_metrics
+from ml.benchmark import (
+    JOBLIB_COMPRESSION,
+    candidate_models,
+    evaluate_models_on_test,
+    fit_and_measure,
+    regression_metrics,
+)
 from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_hourly, load_raw
+from ml.diagnostics import historical_drift_report, model_diagnostics
 from ml.download_data import CSV_PATH, download
 from ml.explain import global_feature_importance
 from ml.intervals import calibrate_intervals
-from ml.patterns import hourly_weekday_pattern
+from ml.patterns import hourly_weekday_pattern, traffic_pattern_summary
 from ml.validation import verify_chronological_split
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,14 +118,15 @@ def train(horizon: int = 1) -> dict:
         "latest_target_time": prepared.iloc[-1]["target_time"].isoformat(),
     }
     test_predictions = predict_champion(artifact, split.test)
+    train_predictions = predict_champion(artifact, split.train)
     validation_predictions = predict_champion(artifact, split.validation)
+    test_candidates = evaluate_models_on_test(
+        trained_models, split.test[FEATURE_COLUMNS], split.test["target"]
+    )
     test_results = {
         "persistence": metrics(split.test["target"], split.test["persistence_baseline"]),
         "seasonal": metrics(split.test["target"], split.test["seasonal_baseline"]),
-        "gradient_boosting": metrics(
-            split.test["target"],
-            trained_models["gradient_boosting"].predict(split.test[FEATURE_COLUMNS]),
-        ),
+        **test_candidates,
         "champion": metrics(split.test["target"], test_predictions),
     }
     artifact["evaluation"] = {
@@ -126,6 +134,15 @@ def train(horizon: int = 1) -> dict:
         "test": test_results,
     }
     artifact["error_analysis"] = segment_error_analysis(split.test, test_predictions)
+    artifact["diagnostics"] = model_diagnostics(split.test, test_predictions)
+    artifact["monitoring"] = historical_drift_report(
+        split.train,
+        split.test,
+        train_predictions,
+        test_predictions,
+        validation_results[champion]["mae"],
+        test_results["champion"]["mae"],
+    )
     artifact["prediction_intervals"] = calibrate_intervals(
         split.validation["target"],
         validation_predictions,
@@ -134,6 +151,7 @@ def train(horizon: int = 1) -> dict:
     )
     artifact["data_quality"] = data_quality_summary(raw, hourly, prepared)
     artifact["traffic_patterns"] = hourly_weekday_pattern(hourly)
+    artifact["traffic_pattern_summary"] = traffic_pattern_summary(hourly)
     artifact["feature_reference"] = split.train[FEATURE_COLUMNS].median().to_dict()
     artifact["global_feature_importance"] = (
         global_feature_importance(
@@ -147,7 +165,9 @@ def train(horizon: int = 1) -> dict:
     anomaly_feature_reference = split.train[
         ["volume_now", "volume_lag_24h", "volume_lag_168h", "rain_1h", "snow_1h"]
     ].median().to_dict()
+    anomaly_volume_scale = float(split.train["volume_now"].std(ddof=0) or 1.0)
     artifact["anomaly_feature_reference"] = anomaly_feature_reference
+    artifact["anomaly_volume_scale"] = anomaly_volume_scale
     artifact["anomaly_training_period"] = [
         str(split.train.index.min()),
         str(split.train.index.max()),
@@ -159,7 +179,12 @@ def train(horizon: int = 1) -> dict:
 
     history = split.test.tail(72).copy()
     history_predictions = predict_champion(artifact, history)
-    anomaly_scores = score_anomalies(anomaly_detector, history, anomaly_feature_reference)
+    anomaly_scores = score_anomalies(
+        anomaly_detector,
+        history,
+        anomaly_feature_reference,
+        volume_scale=anomaly_volume_scale,
+    )
     artifact["history"] = [
         {
             "timestamp": target_time.isoformat(),
@@ -195,10 +220,13 @@ def train(horizon: int = 1) -> dict:
         "champion": champion,
         "test": test_results,
         "error_analysis": artifact["error_analysis"],
+        "diagnostics": artifact["diagnostics"],
+        "monitoring": artifact["monitoring"],
         "prediction_intervals": artifact["prediction_intervals"],
         "global_feature_importance": artifact["global_feature_importance"],
         "data_quality": artifact["data_quality"],
         "traffic_patterns": artifact["traffic_patterns"],
+        "traffic_pattern_summary": artifact["traffic_pattern_summary"],
         "anomaly_training_period": artifact["anomaly_training_period"],
     }
 
@@ -210,9 +238,6 @@ def train(horizon: int = 1) -> dict:
     metrics_path = report_path(horizon)
     model_path.parent.mkdir(parents=True, exist_ok=True)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(artifact, model_path, compress=JOBLIB_COMPRESSION)
-    artifact_size_kb = round(model_path.stat().st_size / 1024, 2)
-    artifact["artifact_size_kb"] = artifact_size_kb
     joblib.dump(artifact, model_path, compress=JOBLIB_COMPRESSION)
     artifact_size_kb = round(model_path.stat().st_size / 1024, 2)
     report["artifact_size_kb"] = artifact_size_kb
