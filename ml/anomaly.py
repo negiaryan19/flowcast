@@ -1,8 +1,9 @@
 """Leakage-safe traffic anomaly scoring.
 
 The detector is fitted on feature rows available during the training period
-only.  It flags inputs that are unusual relative to that historical operating
-envelope; it does not claim to identify the cause of an incident.
+only.  It combines Isolation Forest scoring with a trailing statistical
+Z-score check relative to the training dispersion; it does not claim to
+identify the cause of an incident.
 """
 
 from __future__ import annotations
@@ -28,16 +29,42 @@ def score_anomalies(
     detector: IsolationForest,
     features: pd.DataFrame,
     feature_reference: dict[str, float] | None = None,
+    *,
+    volume_scale: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Score feature rows and label unusually low normality as anomalies."""
+    """Score feature rows using Isolation Forest and trailing volume Z-score."""
     if features.empty:
         return []
     matrix = features[ANOMALY_FEATURES]
     reference = feature_reference or {feature: 0.0 for feature in ANOMALY_FEATURES}
     normality = detector.decision_function(matrix)
     labels = detector.predict(matrix)
+    scale = volume_scale if volume_scale and volume_scale > 0 else max(
+        1.0, float(features["volume_now"].std(ddof=0) or 1.0)
+    )
+    has_mean_24h = "volume_mean_24h" in features.columns
     results: list[dict[str, Any]] = []
-    for row, score, label in zip(matrix.to_dict("records"), normality, labels, strict=True):
+    for idx, (row, score, label) in enumerate(
+        zip(matrix.to_dict("records"), normality, labels, strict=True)
+    ):
+        baseline_24h = (
+            float(features["volume_mean_24h"].iloc[idx])
+            if has_mean_24h
+            else float(reference.get("volume_now", 0.0))
+        )
+        z_score = round((float(row["volume_now"]) - baseline_24h) / scale, 2)
+        is_if_anomaly = bool(label == -1)
+        is_z_anomaly = abs(z_score) >= 2.5
+        is_anomaly = is_if_anomaly or is_z_anomaly
+        if is_if_anomaly and is_z_anomaly:
+            method = "isolation_forest+z_score"
+        elif is_if_anomaly:
+            method = "isolation_forest"
+        elif is_z_anomaly:
+            method = "z_score"
+        else:
+            method = "normal"
+
         deviation = sorted(
             (
                 {
@@ -51,11 +78,20 @@ def score_anomalies(
             key=lambda item: abs(item["difference"]),
             reverse=True,
         )[:3]
+        severity = (
+            "high"
+            if score < -0.1 or abs(z_score) >= 3.2
+            else "medium"
+            if is_anomaly
+            else "none"
+        )
         results.append(
             {
-                "is_anomaly": bool(label == -1),
+                "is_anomaly": is_anomaly,
                 "normality_score": round(float(score), 4),
-                "severity": "high" if score < -0.1 else "medium" if label == -1 else "none",
+                "z_score": z_score,
+                "method": method,
+                "severity": severity,
                 "signals": deviation,
             }
         )
