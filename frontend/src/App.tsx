@@ -1,5 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { getSession, loadDashboard, signOut } from "./api";
+import {
+  acknowledgeAlerts,
+  getSession,
+  loadAlertPreferences,
+  loadDashboard,
+  loadTrafficAlerts,
+  saveAlertPreferences,
+  signOut,
+} from "./api";
 import { Login } from "./components/Login";
 import { Brand, Icon } from "./components/Icons";
 import type { IconName } from "./components/Icons";
@@ -7,6 +15,8 @@ import { TrafficChart } from "./components/TrafficChart";
 import { ForecastExplanation } from "./components/ForecastExplanation";
 import { TrafficHeatmap } from "./components/TrafficHeatmap";
 import { WeatherScenario } from "./components/WeatherScenario";
+import { SystemHealth } from "./components/SystemHealth";
+import { CopilotPanel } from "./components/CopilotPanel";
 import {
   downloadFile,
   exportHistory,
@@ -14,7 +24,7 @@ import {
   number,
   sourceTime,
 } from "./lib/format";
-import type { User } from "./types";
+import type { TrafficAlertResponse, User } from "./types";
 const TrafficMap = lazy(() =>
   import("./components/TrafficMap").then((m) => ({ default: m.TrafficMap })),
 );
@@ -25,6 +35,8 @@ type View =
   | "history"
   | "intelligence"
   | "models"
+  | "copilot"
+  | "health"
   | "reports"
   | "sources"
   | "settings";
@@ -39,7 +51,9 @@ const navigation: {
   { id: "history", label: "Forecast history", icon: "clock" },
   { id: "intelligence", label: "Traffic intelligence", icon: "chart" },
   { id: "models", label: "Model lab", icon: "layers" },
-  { id: "reports", label: "Reports", icon: "file", group: "MANAGE" },
+  { id: "copilot", label: "AI Copilot", icon: "wave" },
+  { id: "health", label: "System health", icon: "shield", group: "MANAGE" },
+  { id: "reports", label: "Reports", icon: "file" },
   { id: "sources", label: "Data sources", icon: "database" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
@@ -49,6 +63,9 @@ const descriptions: Record<View, string> = {
   history: "Every observation. Every forecast. The full picture.",
   intelligence: "Patterns drawn from observed traffic, not assumptions.",
   models: "Know what your model knows. Measure what it misses.",
+  copilot:
+    "Ask grounded questions backed by trained model artifacts and tools.",
+  health: "Monitor drift replay, conformal intervals, and backend services.",
   reports: "Make your findings useful beyond the dashboard.",
   sources: "Good decisions start with knowing your data.",
   settings: "Make this workspace work for you.",
@@ -236,7 +253,14 @@ function Workspace({
     [index, setIndex] = useState(47),
     [playing, setPlaying] = useState(false),
     [tableQuery, setTableQuery] = useState(""),
-    [selectedHorizon, setSelectedHorizon] = useState(1);
+    [selectedHorizon, setSelectedHorizon] = useState(1),
+    [intervalLevel, setIntervalLevel] = useState<"80" | "90" | "95">("90");
+  const [alertsData, setAlertsData] = useState<TrafficAlertResponse | null>(
+      null,
+    ),
+    [alertsOpen, setAlertsOpen] = useState(false),
+    [volThreshold, setVolThreshold] = useState(5000),
+    [widthThreshold, setWidthThreshold] = useState(1000);
   const [prefs, setPrefs] = useState<Preferences>(loadPreferences),
     [showDetails, setShowDetails] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null),
@@ -263,6 +287,30 @@ function Workspace({
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, [selectedHorizon]);
+  async function refreshAlerts(horizon = selectedHorizon) {
+    try {
+      const response = await loadTrafficAlerts(horizon);
+      setAlertsData(response);
+    } catch {
+      setAlertsData(null);
+    }
+  }
+  useEffect(() => {
+    void refreshAlerts(selectedHorizon);
+  }, [selectedHorizon, user?.id]);
+  useEffect(() => {
+    if (!user) {
+      setVolThreshold(5000);
+      setWidthThreshold(1000);
+      return;
+    }
+    loadAlertPreferences()
+      .then((p) => {
+        setVolThreshold(p.volume_threshold);
+        setWidthThreshold(p.uncertainty_width_threshold);
+      })
+      .catch(() => {});
+  }, [user?.id]);
   useEffect(() => {
     const change = () => {
       setView(readView());
@@ -322,6 +370,8 @@ function Workspace({
   async function leave() {
     try {
       if (user) await signOut();
+      setAlertsData(null);
+      setAlertsOpen(false);
       onLeave();
     } catch {
       notify("Could not sign out. Check the API connection and try again.");
@@ -349,7 +399,9 @@ function Workspace({
   );
   const selectedTimestamp =
     current?.timestamp ?? data?.forecast.target_time ?? "";
-  const interval90 = data?.forecast.prediction_intervals["90"];
+  const activeInterval = data?.forecast.prediction_intervals[intervalLevel];
+  const intervalQuantile =
+    data?.model.prediction_intervals?.[intervalLevel]?.quantile ?? 0;
   return (
     <div className="workspace">
       <a className="skip-link" href="#main-content">
@@ -438,7 +490,126 @@ function Workspace({
               <span>Find a view or action</span>
               <kbd>⌘ K</kbd>
             </button>
-            <span className="beta-tag">BETA 0.2</span>
+            <span className="beta-tag">V2 · 0.4</span>
+            <div className="alert-bell-wrap">
+              <button
+                className="icon-button alert-bell-btn"
+                title="Traffic advisory alerts"
+                aria-label="Traffic advisory alerts"
+                aria-expanded={alertsOpen}
+                onClick={() => setAlertsOpen(!alertsOpen)}
+              >
+                <Icon name="bell" size={18} />
+                {(alertsData?.unread_count ?? 0) > 0 && (
+                  <span className="alert-badge">
+                    {alertsData?.unread_count}
+                  </span>
+                )}
+              </button>
+              {alertsOpen && (
+                <div
+                  className="alerts-popover"
+                  role="region"
+                  aria-label="Advisory alerts"
+                >
+                  <div className="alerts-popover-head">
+                    <strong>Advisory alerts (+{selectedHorizon}h)</strong>
+                    {user && (alertsData?.alerts.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={async () => {
+                          if (!alertsData) return;
+                          await acknowledgeAlerts(
+                            alertsData.alerts.map((a) => a.id),
+                          );
+                          await refreshAlerts(selectedHorizon);
+                        }}
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                  </div>
+                  {!alertsData?.alerts.length ? (
+                    <p className="summary-note">
+                      No active advisory alerts at current thresholds.
+                    </p>
+                  ) : (
+                    <div className="alerts-list">
+                      {alertsData.alerts.map((alert) => (
+                        <div
+                          key={alert.id}
+                          className={`alert-item ${alert.read ? "is-read" : ""}`}
+                        >
+                          <span
+                            className={`pill ${alert.severity === "high" ? "amber" : "subtle"}`}
+                          >
+                            {alert.severity}
+                          </span>
+                          <div>
+                            <strong>{alert.title}</strong>
+                            <p>{alert.detail}</p>
+                            <small>{sourceTime(alert.timestamp, true)}</small>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <form
+                    className="alerts-thresholds"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (user) {
+                        await saveAlertPreferences({
+                          volume_threshold: volThreshold,
+                          uncertainty_width_threshold: widthThreshold,
+                        });
+                        await refreshAlerts(selectedHorizon);
+                        notify("Alert thresholds saved.");
+                      } else {
+                        const res = await loadTrafficAlerts(selectedHorizon, {
+                          volume: volThreshold,
+                          width: widthThreshold,
+                        });
+                        setAlertsData(res);
+                      }
+                    }}
+                  >
+                    <label>
+                      <span>Volume ≥</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        value={volThreshold}
+                        onChange={(e) =>
+                          setVolThreshold(Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label>
+                      <span>95% width ≥</span>
+                      <input
+                        type="number"
+                        min={50}
+                        step={50}
+                        value={widthThreshold}
+                        onChange={(e) =>
+                          setWidthThreshold(Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <button type="submit" className="secondary-button">
+                      {user ? "Save" : "Apply"}
+                    </button>
+                  </form>
+                  <small className="alerts-disclaimer">
+                    {alertsData?.disclaimer ??
+                      "Historical model signals only; not live incident alerts."}
+                  </small>
+                </div>
+              )}
+            </div>
             <button
               className="icon-button"
               title="Refresh forecast data"
@@ -548,7 +719,7 @@ function Workspace({
                           current?.predicted ?? data.forecast.predicted_volume,
                         )}
                         unit="veh/h"
-                        note="One hour ahead"
+                        note={`+${data.forecast.horizon_hours} hour${data.forecast.horizon_hours === 1 ? "" : "s"} ahead`}
                         icon="car"
                         values={points.map((p) => p.predicted)}
                         featured
@@ -657,13 +828,51 @@ function Workspace({
                           )}
                           <span>vehicles / hour</span>
                         </div>
-                        {interval90 && (
+                        {activeInterval && (
                           <div className="forecast-interval">
-                            <span>90% prediction interval</span>
+                            <div className="interval-header">
+                              <span>{intervalLevel}% prediction interval</span>
+                              <div
+                                className="interval-switcher"
+                                role="group"
+                                aria-label="Prediction interval confidence level"
+                              >
+                                {(["80", "90", "95"] as const).map((lvl) => (
+                                  <button
+                                    key={lvl}
+                                    type="button"
+                                    className={
+                                      intervalLevel === lvl ? "active" : ""
+                                    }
+                                    aria-pressed={intervalLevel === lvl}
+                                    onClick={() => setIntervalLevel(lvl)}
+                                  >
+                                    {lvl}%
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
                             <strong>
-                              {num(interval90.lower)}–{num(interval90.upper)}{" "}
-                              veh/h
+                              {num(activeInterval.lower)}–
+                              {num(activeInterval.upper)} veh/h
                             </strong>
+                            {data.model.prediction_intervals?.[
+                              intervalLevel
+                            ] && (
+                              <small className="interval-meta">
+                                Empirical test coverage:{" "}
+                                {data.model.prediction_intervals[
+                                  intervalLevel
+                                ].test_coverage.toFixed(1)}
+                                % · mean width{" "}
+                                {number(
+                                  data.model.prediction_intervals[intervalLevel]
+                                    .mean_width,
+                                  0,
+                                )}{" "}
+                                veh/h
+                              </small>
+                            )}
                           </div>
                         )}
                         <div className="forecast-compare">
@@ -737,7 +946,7 @@ function Workspace({
                   <section className="panel chart-panel">
                     <PanelTitle
                       title="The patterns behind the movement"
-                      subtitle="Observed traffic and one-hour predictions"
+                      subtitle={`Observed traffic and +${data.forecast.horizon_hours}-hour predictions`}
                       action={
                         <RangeSelector range={range} setRange={setRange} />
                       }
@@ -745,6 +954,9 @@ function Workspace({
                     <TrafficChart
                       points={points}
                       selected={index}
+                      horizon={data.forecast.horizon_hours}
+                      intervalQuantile={intervalQuantile}
+                      intervalLevel={intervalLevel}
                       onSelect={(i) => {
                         setIndex(i);
                         setPlaying(false);
@@ -766,6 +978,9 @@ function Workspace({
                     <TrafficChart
                       points={points}
                       selected={index}
+                      horizon={data.forecast.horizon_hours}
+                      intervalQuantile={intervalQuantile}
+                      intervalLevel={intervalLevel}
                       onSelect={setIndex}
                     />
                   </section>
@@ -813,7 +1028,12 @@ function Workspace({
                                   {number(Math.abs(p.actual - p.predicted), 1)}
                                 </td>
                                 <td>
-                                  <span className="pill subtle">+1 hour</span>
+                                  <span className="pill subtle">
+                                    +{data.forecast.horizon_hours} hour
+                                    {data.forecast.horizon_hours === 1
+                                      ? ""
+                                      : "s"}
+                                  </span>
                                 </td>
                               </tr>
                             ))}
@@ -834,7 +1054,7 @@ function Workspace({
                     title="When the corridor moves"
                     subtitle="Observed traffic volume by weekday and source-local hour."
                   />
-                  <TrafficHeatmap />
+                  <TrafficHeatmap horizon={selectedHorizon} />
                 </section>
               )}
               {view === "models" && (
@@ -869,38 +1089,59 @@ function Workspace({
                             <th>Validation MAE</th>
                             <th>Test MAE</th>
                             <th>Test RMSE</th>
+                            <th>Test R²</th>
+                            <th>WAPE</th>
+                            <th>Latency</th>
+                            <th>Artifact</th>
                             <th>Selection</th>
                           </tr>
                         </thead>
                         <tbody>
                           {Object.entries(data.model.evaluation.test)
                             .filter(([key]) => key !== "champion")
-                            .map(([key, value]) => (
-                              <tr key={key}>
-                                <td>{modelName(key)}</td>
-                                <td>
-                                  {number(
-                                    data.model.evaluation.validation[key]
-                                      ?.mae ?? 0,
-                                    2,
-                                  )}
-                                </td>
-                                <td>{number(value.mae, 2)}</td>
-                                <td>{number(value.rmse, 2)}</td>
-                                <td>
-                                  {key === data.model.model_name ? (
-                                    <span className="pill green">
-                                      <Icon name="check" size={13} />
-                                      Champion
-                                    </span>
-                                  ) : (
-                                    <span className="pill subtle">
-                                      Baseline
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
+                            .map(([key, value]) => {
+                              const val = data.model.evaluation.validation[key];
+                              return (
+                                <tr key={key}>
+                                  <td>{modelName(key)}</td>
+                                  <td>{number(val?.mae ?? 0, 2)}</td>
+                                  <td>{number(value.mae, 2)}</td>
+                                  <td>{number(value.rmse, 2)}</td>
+                                  <td>
+                                    {value.r2 !== undefined
+                                      ? value.r2.toFixed(3)
+                                      : "—"}
+                                  </td>
+                                  <td>
+                                    {value.wape !== undefined
+                                      ? `${value.wape.toFixed(1)}%`
+                                      : "—"}
+                                  </td>
+                                  <td>
+                                    {val?.inference_ms !== undefined
+                                      ? `${val.inference_ms.toFixed(1)} ms`
+                                      : "—"}
+                                  </td>
+                                  <td>
+                                    {val?.artifact_kb !== undefined
+                                      ? `${number(val.artifact_kb, 0)} KB`
+                                      : "—"}
+                                  </td>
+                                  <td>
+                                    {key === data.model.model_name ? (
+                                      <span className="pill green">
+                                        <Icon name="check" size={13} />
+                                        Champion
+                                      </span>
+                                    ) : (
+                                      <span className="pill subtle">
+                                        Baseline
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                         </tbody>
                       </table>
                     </div>
@@ -940,7 +1181,202 @@ function Workspace({
                       at forecast issue time.
                     </p>
                   </section>
-                  <WeatherScenario />
+                  {data.model.diagnostics && (
+                    <section className="panel">
+                      <PanelTitle
+                        title="Model diagnostics & residual error analysis"
+                        subtitle="Held-out test residuals, diurnal error distribution, and worst prediction cases."
+                      />
+                      <div className="pattern-stats-grid">
+                        <div className="mini-stat-card">
+                          <span>Mean residual</span>
+                          <strong>
+                            {number(
+                              data.model.diagnostics.residual_summary
+                                .mean_residual,
+                              1,
+                            )}{" "}
+                            veh/h
+                          </strong>
+                        </div>
+                        <div className="mini-stat-card">
+                          <span>95th pct abs error</span>
+                          <strong>
+                            {number(
+                              data.model.diagnostics.residual_summary
+                                .p95_abs_error,
+                              1,
+                            )}{" "}
+                            veh/h
+                          </strong>
+                        </div>
+                        <div className="mini-stat-card">
+                          <span>Underprediction rate</span>
+                          <strong>
+                            {data.model.diagnostics.residual_summary.underprediction_rate_pct.toFixed(
+                              1,
+                            )}
+                            %
+                          </strong>
+                        </div>
+                        <div className="mini-stat-card">
+                          <span>Overprediction rate</span>
+                          <strong>
+                            {data.model.diagnostics.residual_summary.overprediction_rate_pct.toFixed(
+                              1,
+                            )}
+                            %
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="diagnostics-grid">
+                        <div>
+                          <h3 className="subpanel-heading">
+                            MAE by target hour (00–23h)
+                          </h3>
+                          <div className="hourly-error-bars">
+                            {(() => {
+                              const maxMae = Math.max(
+                                1,
+                                ...data.model.diagnostics.hourly_error.map(
+                                  (h) => h.mae,
+                                ),
+                              );
+                              return data.model.diagnostics.hourly_error.map(
+                                (item) => (
+                                  <div
+                                    key={item.hour}
+                                    className="hourly-bar-col"
+                                    title={`Hour ${String(item.hour).padStart(2, "0")}: MAE ${item.mae.toFixed(1)} veh/h (${item.observations} obs)`}
+                                  >
+                                    <div className="hourly-bar-track">
+                                      <span
+                                        className="hourly-bar-fill"
+                                        style={{
+                                          height: `${Math.max(4, (item.mae / maxMae) * 100)}%`,
+                                        }}
+                                      />
+                                    </div>
+                                    <small>
+                                      {String(item.hour).padStart(2, "0")}
+                                    </small>
+                                  </div>
+                                ),
+                              );
+                            })()}
+                          </div>
+                        </div>
+                        <div>
+                          <h3 className="subpanel-heading">
+                            Volume regime &amp; holiday error
+                          </h3>
+                          <div className="table-scroll">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Slice</th>
+                                  <th>Obs</th>
+                                  <th>MAE</th>
+                                  <th>RMSE</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {Object.entries({
+                                  ...data.model.diagnostics.volume_regime_error,
+                                  ...data.model.diagnostics.holiday_error,
+                                }).map(([slice, m]) => (
+                                  <tr key={slice}>
+                                    <td>{modelName(slice)}</td>
+                                    <td>{number(m.observations)}</td>
+                                    <td>{number(m.mae, 1)}</td>
+                                    <td>{number(m.rmse, 1)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      </div>
+                      {data.model.diagnostics.worst_cases.length > 0 && (
+                        <>
+                          <h3 className="subpanel-heading">
+                            Largest held-out test errors
+                          </h3>
+                          <div className="table-scroll">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Timestamp</th>
+                                  <th>Observed</th>
+                                  <th>Predicted</th>
+                                  <th>Residual</th>
+                                  <th>Abs error</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {data.model.diagnostics.worst_cases
+                                  .slice(0, 8)
+                                  .map((row) => (
+                                    <tr key={row.timestamp}>
+                                      <td>{sourceTime(row.timestamp, true)}</td>
+                                      <td>{number(row.actual)}</td>
+                                      <td>{number(row.predicted, 1)}</td>
+                                      <td>
+                                        {row.error >= 0 ? "+" : ""}
+                                        {number(row.error, 1)}
+                                      </td>
+                                      <td>{number(row.abs_error, 1)}</td>
+                                    </tr>
+                                  ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
+                      )}
+                    </section>
+                  )}
+                  <section className="panel">
+                    <PanelTitle
+                      title="Global importance & local prediction explanation"
+                      subtitle="Permutation MAE impact across evaluation samples alongside local SHAP attribution."
+                    />
+                    <div className="diagnostics-grid">
+                      <div>
+                        <h3 className="subpanel-heading">
+                          Global feature importance (MAE increase)
+                        </h3>
+                        {(() => {
+                          const items =
+                            data.model.global_feature_importance ?? [];
+                          const top = Math.max(
+                            0.01,
+                            ...items.map((i) => i.mae_increase),
+                          );
+                          return items.slice(0, 10).map((item) => (
+                            <div className="explain-bar-row" key={item.feature}>
+                              <span>{item.feature}</span>
+                              <div className="explain-track">
+                                <span
+                                  className="explain-bar up"
+                                  style={{
+                                    width: `${Math.min(100, (item.mae_increase / top) * 100)}%`,
+                                  }}
+                                />
+                              </div>
+                              <strong>+{number(item.mae_increase, 1)}</strong>
+                            </div>
+                          ));
+                        })()}
+                      </div>
+                      <div>
+                        <ForecastExplanation
+                          horizon={data.forecast.horizon_hours}
+                          expandedByDefault
+                        />
+                      </div>
+                    </div>
+                  </section>
+                  <WeatherScenario signedIn={Boolean(user)} />
                   <div className="two-columns">
                     <section className="panel">
                       <PanelTitle
@@ -998,6 +1434,13 @@ function Workspace({
                   </div>
                 </>
               )}
+              {view === "copilot" && (
+                <CopilotPanel
+                  horizon={selectedHorizon}
+                  signedIn={Boolean(user)}
+                />
+              )}
+              {view === "health" && <SystemHealth horizon={selectedHorizon} />}
               {view === "reports" && (
                 <>
                   <div className="report-grid">
@@ -1048,7 +1491,10 @@ function Workspace({
                       </div>
                       <div>
                         <dt>Prediction</dt>
-                        <dd>Traffic volume, one hour ahead</dd>
+                        <dd>
+                          Traffic volume, +{data.forecast.horizon_hours} hour
+                          {data.forecast.horizon_hours === 1 ? "" : "s"} ahead
+                        </dd>
                       </div>
                       <div>
                         <dt>Test MAE / RMSE</dt>
