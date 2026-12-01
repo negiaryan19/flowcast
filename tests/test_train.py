@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from ml.benchmark import JOBLIB_COMPRESSION
 from ml.train import SUPPORTED_HORIZONS, artifact_path, metrics, predict_champion, report_path
 
 
@@ -26,6 +27,7 @@ def test_supported_horizons_have_separate_reproducible_paths() -> None:
     assert artifact_path(24).name == "traffic_volume_24h.joblib"
     assert report_path(1).name == "model_metrics.json"
     assert report_path(6).name == "model_metrics_6h.json"
+    assert JOBLIB_COMPRESSION == 3
 
 
 def test_training_paths_reject_unsupported_horizons() -> None:

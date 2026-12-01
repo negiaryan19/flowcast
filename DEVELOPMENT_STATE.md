@@ -10,6 +10,7 @@ Updated: 1 December 2026
 - Multi-horizon training framework for 1, 3, 6, 12, and 24 hours.
 - Model candidate benchmark framework and calibrated prediction-interval framework.
 - Feature-importance and forecast sensitivity framework.
+- Compressed model artifacts with measured serialized size in each evaluation report.
 - Observed weekday-hour traffic pattern heatmap framework.
 - GitHub Actions backend and frontend checks.
 
