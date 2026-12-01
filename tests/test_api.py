@@ -50,7 +50,7 @@ def use_artifact(monkeypatch, path: Path) -> None:
     monkeypatch.setattr(main, "store", main.ModelStore(path))
 
 
-def scenario_log_store(tmp_path: Path, *user_ids: str) -> ScenarioLogStore:
+def seeded_backend(tmp_path: Path, *user_ids: str) -> DatabaseBackend:
     backend = DatabaseBackend(path=tmp_path / "logs.sqlite3")
     with backend.session() as db:
         for user_id in user_ids:
@@ -59,7 +59,11 @@ def scenario_log_store(tmp_path: Path, *user_ids: str) -> ScenarioLogStore:
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (user_id, "Analyst", f"{user_id}@example.test", bytes(16), bytes(32), 0),
             )
-    return ScenarioLogStore(backend, enabled=True)
+    return backend
+
+
+def scenario_log_store(tmp_path: Path, *user_ids: str) -> ScenarioLogStore:
+    return ScenarioLogStore(seeded_backend(tmp_path, *user_ids), enabled=True)
 
 
 def test_health_reports_missing_artifact(monkeypatch, tmp_path: Path) -> None:
@@ -145,6 +149,44 @@ def test_anomalies_require_anomaly_ready_artifact(monkeypatch, tmp_path: Path) -
     response = TestClient(main.app).get("/api/v1/intelligence/anomalies")
 
     assert response.status_code == 409
+
+
+def test_alerts_evaluate_configurable_volume_threshold(monkeypatch, tmp_path: Path) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    joblib.dump(baseline_artifact(), artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+
+    response = TestClient(main.app).get("/api/v1/intelligence/alerts?volume_threshold=100")
+
+    assert response.status_code == 200
+    assert response.json()["alerts"][0]["kind"] == "volume_threshold"
+
+
+def test_alerts_reject_invalid_thresholds(monkeypatch, tmp_path: Path) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    joblib.dump(baseline_artifact(), artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+
+    response = TestClient(main.app).get("/api/v1/intelligence/alerts?volume_threshold=-1")
+
+    assert response.status_code == 422
+
+
+def test_alerts_trigger_wide_uncertainty_warning(monkeypatch, tmp_path: Path) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    artifact = baseline_artifact()
+    artifact["prediction_intervals"] = {
+        "95": {"level": 0.95, "quantile": 600.0, "test_coverage": 95.0, "mean_width": 1200.0}
+    }
+    joblib.dump(artifact, artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+
+    response = TestClient(main.app).get(
+        "/api/v1/intelligence/alerts?volume_threshold=99999&uncertainty_width_threshold=1000"
+    )
+
+    assert response.status_code == 200
+    assert [alert["kind"] for alert in response.json()["alerts"]] == ["forecast_uncertainty"]
 
 
 def test_weather_scenario_scores_valid_weather_override(monkeypatch, tmp_path: Path) -> None:
@@ -286,3 +328,87 @@ def test_recent_scenarios_requires_a_signed_in_user(monkeypatch, tmp_path: Path)
     response = TestClient(main.app).get("/api/v1/scenarios/recent")
 
     assert response.status_code == 401
+
+
+def test_scenario_rename_delete_and_ood_warnings_enforce_user_ownership(
+    monkeypatch, tmp_path: Path
+) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    artifact = baseline_artifact()
+    artifact["champion"] = "gradient_boosting"
+    model = DummyRegressor(strategy="constant", constant=1010.0)
+    model.fit(pd.DataFrame({"volume_now": [1.0]}), [1010.0])
+    artifact["model"] = model
+    joblib.dump(artifact, artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+    monkeypatch.setattr(main, "scenario_logs", scenario_log_store(tmp_path, "owner-1"))
+
+    active = {"id": "owner-1"}
+    monkeypatch.setattr(
+        main.auth_store,
+        "current_user",
+        lambda _token: User(id=active["id"], name="Owner", email=f"{active['id']}@example.test"),
+    )
+    client = TestClient(main.app)
+
+    created = client.post(
+        "/api/v1/scenarios/weather", json={"name": "Monsoon test", "rain_1h": 120}
+    )
+    assert created.status_code == 200
+    assert created.json()["warnings"]
+
+    saved_id = client.get("/api/v1/scenarios/recent").json()[0]["id"]
+    assert (
+        client.patch(f"/api/v1/scenarios/{saved_id}", json={"name": "Heavy storm"}).status_code
+        == 200
+    )
+
+    active["id"] = "other-2"
+    assert client.patch(f"/api/v1/scenarios/{saved_id}", json={"name": "Hijack"}).status_code == 404
+    assert client.delete(f"/api/v1/scenarios/{saved_id}").status_code == 404
+
+    active["id"] = "owner-1"
+    assert client.delete(f"/api/v1/scenarios/{saved_id}").status_code == 200
+    assert client.get("/api/v1/scenarios/recent").json() == []
+
+
+def test_alert_preferences_acknowledge_and_system_monitoring(
+    monkeypatch, tmp_path: Path
+) -> None:
+    artifact_path = tmp_path / "model.joblib"
+    artifact = baseline_artifact()
+    artifact["monitoring"] = {"monitoring_mode": "historical_replay", "feature_drift": []}
+    joblib.dump(artifact, artifact_path)
+    use_artifact(monkeypatch, artifact_path)
+
+    from api.db import AlertPreferenceStore
+
+    monkeypatch.setattr(main, "alert_prefs", AlertPreferenceStore(seeded_backend(tmp_path, "u1")))
+    monkeypatch.setattr(
+        main.auth_store,
+        "current_user",
+        lambda _token: User(id="u1", name="Analyst", email="analyst@example.test"),
+    )
+    client = TestClient(main.app)
+
+    assert (
+        client.put(
+            "/api/v1/intelligence/alerts/preferences",
+            json={"volume_threshold": 500, "uncertainty_width_threshold": 500},
+        ).status_code
+        == 200
+    )
+    alerts = client.get("/api/v1/intelligence/alerts").json()
+    assert alerts["unread_count"] == 1
+    alert_id = alerts["alerts"][0]["id"]
+
+    assert (
+        client.post(
+            "/api/v1/intelligence/alerts/acknowledge", json={"alert_ids": [alert_id]}
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/intelligence/alerts").json()["unread_count"] == 0
+
+    monitoring = client.get("/api/v1/system/monitoring").json()
+    assert monitoring["monitoring"]["monitoring_mode"] == "historical_replay"
