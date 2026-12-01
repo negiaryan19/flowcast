@@ -5,10 +5,30 @@ from __future__ import annotations
 from typing import Any
 
 import pandas as pd
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 
 
 class ShapUnavailableError(RuntimeError):
     """Raised when optional SHAP support is not installed or cannot explain a model."""
+
+
+def _human_summary(contributions: list[dict[str, float | str]]) -> str:
+    top_positive = next((c for c in contributions if float(c["shap_value"]) > 0), None)
+    top_negative = next((c for c in contributions if float(c["shap_value"]) < 0), None)
+    parts: list[str] = []
+    if top_positive is not None:
+        name = str(top_positive["feature"]).replace("_", " ")
+        parts.append(f"{name} (+{float(top_positive['shap_value']):.1f} veh/h)")
+    if top_negative is not None:
+        name = str(top_negative["feature"]).replace("_", " ")
+        parts.append(f"{name} ({float(top_negative['shap_value']):.1f} veh/h)")
+    if not parts:
+        return "Model associations are close to the training median reference."
+    return (
+        "Strongest model associations relative to the training median: "
+        + " and ".join(parts)
+        + "."
+    )
 
 
 def explain_with_shap(
@@ -24,7 +44,11 @@ def explain_with_shap(
     background = pd.DataFrame([reference], columns=columns)
     input_frame = pd.DataFrame([features], columns=columns)
     try:
-        explanation = shap.Explainer(model, background)(input_frame)
+        if isinstance(model, (HistGradientBoostingRegressor, RandomForestRegressor)):
+            explainer = shap.TreeExplainer(model)
+        else:
+            explainer = shap.Explainer(model, background)
+        explanation = explainer(input_frame)
     except Exception as exc:
         raise ShapUnavailableError(
             "This model cannot be explained by the configured SHAP backend."
@@ -38,10 +62,12 @@ def explain_with_shap(
         }
         for index, feature in enumerate(columns)
     ]
+    sorted_items = sorted(
+        contributions, key=lambda item: abs(float(item["shap_value"])), reverse=True
+    )
     return {
         "base_value": round(float(explanation.base_values[0]), 4),
         "prediction": round(float(explanation.values[0].sum() + explanation.base_values[0]), 4),
-        "contributions": sorted(
-            contributions, key=lambda item: abs(item["shap_value"]), reverse=True
-        ),
+        "contributions": sorted_items,
+        "summary": _human_summary(sorted_items),
     }
