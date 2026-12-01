@@ -17,6 +17,7 @@ from ml.download_data import CSV_PATH, download
 from ml.explain import global_feature_importance
 from ml.intervals import calibrate_intervals
 from ml.patterns import hourly_weekday_pattern
+from ml.validation import verify_chronological_split
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPORTED_HORIZONS = (1, 3, 6, 12, 24)
@@ -58,6 +59,7 @@ def train(horizon: int = 1) -> dict:
     hourly = clean_hourly(raw)
     prepared = build_features(hourly, horizon=horizon)
     split = chronological_split(prepared)
+    verified_periods = verify_chronological_split(split)
 
     validation_results = {
         "persistence": metrics(
@@ -183,6 +185,7 @@ def train(horizon: int = 1) -> dict:
     }
 
     artifact["evaluation_periods"] = report["periods"]
+    artifact["chronological_split_verified"] = verified_periods
     artifact["row_counts"] = report["rows"]
 
     model_path = artifact_path(horizon)
