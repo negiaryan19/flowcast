@@ -14,6 +14,7 @@ The active one-month build runs from 23 November to 23 December 2026. The commit
 - an isometric login page with working local account creation, sign-in and sign-out;
 - a MapLibre 3D/2D map, historical replay, chart selection, CSV/JSON export and print-friendly report;
 - a bounded weather scenario simulator for transparent counterfactual model checks;
+- a leakage-safe Isolation Forest anomaly detector, trained only on prior observations;
 - 30 backend tests covering data leakage, forecasting contracts and session authentication.
 
 Congestion, travel-time, accident-risk, and live-city claims require additional matching datasets. See [the mentor report](MENTOR_REVIEW_REPORT.md) and [roadmap](ROADMAP.md) for scope and review points.
@@ -70,6 +71,10 @@ The current gradient boosting model was selected on a chronological validation p
 The **Model lab** includes a counterfactual weather scenario tool. It can change temperature, rainfall, snowfall, or cloud cover in the latest model input and compare the resulting one-hour traffic-volume prediction with the baseline.
 
 It is deliberately not a live weather or traffic prediction: the source is historical, and the simulator holds calendar and traffic-history features fixed. Treat the output as a controlled model sensitivity check. The API endpoint is `POST /api/v1/scenarios/weather`; submit one or more bounded weather values, for example `{"rain_1h": 10, "clouds_all": 90}`.
+
+## Traffic anomaly detection
+
+During training, FlowCast fits an Isolation Forest solely on the chronological training split. Its held-out historical scores are available from `GET /api/v1/intelligence/anomalies`. An anomaly means the model input is unusual relative to that historical training distribution; it is a decision-support signal, not proof of an incident or its cause.
 
 ## Project documents
 

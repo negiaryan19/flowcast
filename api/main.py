@@ -131,6 +131,23 @@ class HistoryPoint(BaseModel):
     predicted: float = Field(ge=0)
 
 
+class AnomalySignal(BaseModel):
+    feature: str
+    value: float
+    reference: float
+    difference: float
+
+
+class TrafficAnomaly(BaseModel):
+    timestamp: str
+    actual: float = Field(ge=0)
+    predicted: float = Field(ge=0)
+    is_anomaly: bool
+    normality_score: float
+    severity: str
+    signals: list[AnomalySignal]
+
+
 class TrafficPatternPoint(BaseModel):
     weekday: int = Field(ge=0, le=6)
     hour: int = Field(ge=0, le=23)
@@ -306,6 +323,7 @@ def model_metadata(horizon: int = 1) -> dict[str, Any]:
         "error_analysis": artifact.get("error_analysis", {}),
         "data_quality": artifact.get("data_quality", {}),
         "prediction_intervals": artifact.get("prediction_intervals", {}),
+        "anomaly_training_period": artifact.get("anomaly_training_period"),
     }
 
 
@@ -397,6 +415,31 @@ def hourly_traffic_pattern() -> list[TrafficPatternPoint]:
             detail="This model artifact does not include traffic patterns. Retrain the model.",
         )
     return [TrafficPatternPoint(**point) for point in pattern]
+
+
+@app.get("/api/v1/intelligence/anomalies", response_model=list[TrafficAnomaly])
+def recent_traffic_anomalies(limit: int = 24, horizon: int = 1) -> list[TrafficAnomaly]:
+    """Return unusual held-out historical observations from the loaded artifact."""
+    if not 1 <= limit <= 72:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 72")
+    require_supported_horizon(horizon)
+    artifact = store.require(horizon)
+    history = artifact.get("history", [])
+    if not history or "anomaly" not in history[0]:
+        raise HTTPException(
+            status_code=409,
+            detail="This model artifact does not include anomaly scoring. Retrain the model.",
+        )
+    return [
+        TrafficAnomaly(
+            timestamp=point["timestamp"],
+            actual=point["actual"],
+            predicted=point["predicted"],
+            **point["anomaly"],
+        )
+        for point in history[-limit:]
+        if point["anomaly"]["is_anomaly"]
+    ]
 
 
 @app.post("/api/v1/scenarios/weather", response_model=WeatherScenarioResponse)
