@@ -25,6 +25,7 @@ from ml.data import FEATURE_COLUMNS  # noqa: E402
 from ml.explain import local_feature_contributions  # noqa: E402
 from ml.intervals import forecast_intervals  # noqa: E402
 from ml.scenarios import weather_scenario_features  # noqa: E402
+from ml.shap_explain import ShapUnavailableError, explain_with_shap  # noqa: E402
 from ml.train import SUPPORTED_HORIZONS, artifact_path  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,20 @@ class ForecastExplanation(BaseModel):
     predicted_volume: float = Field(ge=0)
     contributions: list[FeatureContribution]
     global_feature_importance: list[dict[str, float | str]]
+    disclaimer: str
+
+
+class ShapContribution(BaseModel):
+    feature: str
+    value: float
+    shap_value: float
+
+
+class ShapForecastExplanation(BaseModel):
+    horizon_hours: int
+    base_value: float
+    predicted_volume: float = Field(ge=0)
+    contributions: list[ShapContribution]
     disclaimer: str
 
 
@@ -346,6 +361,28 @@ def explain_latest_forecast(horizon: int = 1) -> ForecastExplanation:
             "Feature sensitivities describe this model's associations around a training-data "
             "reference value. They do not establish real-world causation."
         ),
+    )
+
+
+@app.get("/api/v1/forecast/explain/shap", response_model=ShapForecastExplanation)
+def explain_latest_forecast_with_shap(horizon: int = 1) -> ShapForecastExplanation:
+    """Return additive SHAP values for one supported model forecast."""
+    require_supported_horizon(horizon)
+    artifact = store.require(horizon)
+    if artifact.get("model") is None or not artifact.get("feature_reference"):
+        raise HTTPException(409, "This model artifact does not include SHAP-ready features.")
+    try:
+        result = explain_with_shap(
+            artifact["model"], artifact["latest_features"], artifact["feature_reference"]
+        )
+    except ShapUnavailableError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return ShapForecastExplanation(
+        horizon_hours=horizon,
+        base_value=result["base_value"],
+        predicted_volume=max(0.0, result["prediction"]),
+        contributions=result["contributions"][:10],
+        disclaimer="SHAP values explain this trained model's output; they do not prove causation.",
     )
 
 
