@@ -8,7 +8,7 @@ from ml.data import SplitData
 def verify_chronological_split(split: SplitData) -> dict[str, str]:
     """Reject empty, overlapping, or out-of-order train, validation, and test periods."""
     periods = {"train": split.train, "validation": split.validation, "test": split.test}
-    if any(frame.empty for frame in periods.values()):
+    if any(len(frame.index) == 0 for frame in periods.values()):
         raise ValueError(
             "Chronological evaluation requires non-empty train, validation, and test periods"
         )
