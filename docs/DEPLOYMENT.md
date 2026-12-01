@@ -13,13 +13,26 @@ The dashboard is served at `http://localhost:5173` and the API at `http://localh
 
 The Compose file mounts the local ignored `artifacts/` directory into the API container. It is intended for local demonstrations, where the historical model artifact has been trained on the same machine.
 
+## Vercel Frontend + Hosted API Deployment
+
+FlowCast splits cleanly between a static React/Vite frontend (deployable to Vercel Hobby/Pro) and a Python FastAPI + scikit-learn/SHAP backend:
+
+- **Why the API hosts outside Vercel Serverless**: Installed ML dependencies (`scikit-learn`, `scipy`, `shap`, `pandas`, `numpy`) plus multi-horizon `.joblib` artifacts (~23 MB total) exceed Vercel Python serverless unzipped bundle size limits. Host FastAPI on Cloud Run, Render, Fly.io, Railway, or a Docker VM using the root `Dockerfile` (which includes `api/`, `ml/`, `db/`, and trained `artifacts/` or mounted storage).
+- **Frontend (`frontend/`) on Vercel**:
+  1. Set Vercel Root Directory to `frontend` (includes `frontend/vercel.json` SPA routing rewrite).
+  2. Set `VITE_API_URL` in Vercel Project Settings to your HTTPS backend origin (or add `/api/:path*` + `/health` destination rewrites in `frontend/vercel.json`).
+- **Cookie & CORS configuration for split hosting**:
+  - **Cross-domain (`VITE_API_URL=https://api.example.com`)**: Set `FLOWCAST_ALLOW_ORIGINS=https://your-app.vercel.app`, `FLOWCAST_COOKIE_SECURE=true`, and `FLOWCAST_COOKIE_SAMESITE=none` on the backend so `HttpOnly` session cookies work over cross-origin HTTPS requests.
+  - **Same-origin proxy**: Keep `FLOWCAST_COOKIE_SAMESITE=strict` and `FLOWCAST_COOKIE_SECURE=true` if `/api/*` is reverse-proxied from the Vercel domain.
+
 ## Production checklist
 
 - Set `FLOWCAST_ALLOW_ORIGINS` to the deployed dashboard origin.
-- Set `FLOWCAST_COOKIE_SECURE=true` behind HTTPS.
-- Store `DATABASE_URL` and any future provider keys only in the host secret manager.
-- Use managed PostgreSQL with encrypted transport for user accounts and saved scenario logs.
-- Train and validate model artifacts in CI or a controlled training job, then publish accepted artifacts through a registry or protected object storage.
+- Set `FLOWCAST_COOKIE_SECURE=true` behind HTTPS (and `FLOWCAST_COOKIE_SAMESITE=none` if hosting frontend and API on separate origins).
+- Store `DATABASE_URL` and `GEMINI_API_KEY` only in the host secret manager — never commit `.env`.
+- Use managed PostgreSQL / Supabase (Session Pooler URI; SSL `sslmode=require` is automatically enforced for remote hosts) for `users`, `sessions`, `scenario_logs`, `alert_preferences`, and `copilot_messages`.
+- Set `FLOWCAST_LOG_SCENARIOS=true` if running on local SQLite and scenario persistence is desired (PostgreSQL persists scenarios automatically).
+- Train and validate model artifacts in CI or a controlled training job (`python -m ml.train`), then publish accepted artifacts through a container build or protected object storage.
 - Put the API behind a reverse proxy that terminates HTTPS and applies request-size and rate controls.
 
 ## Limits
