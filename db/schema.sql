@@ -1,4 +1,4 @@
--- FlowCast PostgreSQL / Supabase schema (Option A).
+-- FlowCast PostgreSQL / Supabase schema.
 -- Safe to run repeatedly; FlowCast also applies this schema automatically on startup.
 
 CREATE TABLE IF NOT EXISTS users (
@@ -21,6 +21,7 @@ CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires_at);
 CREATE TABLE IF NOT EXISTS scenario_logs (
     id BIGSERIAL PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
     model_version TEXT NOT NULL,
     overrides_json JSONB NOT NULL,
     baseline_prediction DOUBLE PRECISION NOT NULL,
@@ -29,5 +30,29 @@ CREATE TABLE IF NOT EXISTS scenario_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE scenario_logs ADD COLUMN IF NOT EXISTS user_id TEXT REFERENCES users(id) ON DELETE CASCADE;
+
+ALTER TABLE scenario_logs ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
+
 CREATE INDEX IF NOT EXISTS scenario_logs_user_created_at_idx
     ON scenario_logs(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS alert_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    volume_threshold DOUBLE PRECISION NOT NULL DEFAULT 5000,
+    uncertainty_width_threshold DOUBLE PRECISION NOT NULL DEFAULT 1000,
+    dismissed_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS copilot_messages (
+    id BIGSERIAL PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    tools_used_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS copilot_messages_user_idx
+    ON copilot_messages(user_id, id DESC);
