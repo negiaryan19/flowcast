@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ml.analysis import data_quality_summary, segment_error_analysis
-from ml.benchmark import candidate_models, fit_and_measure, regression_metrics
+from ml.benchmark import JOBLIB_COMPRESSION, candidate_models, fit_and_measure, regression_metrics
 from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_hourly, load_raw
 from ml.download_data import CSV_PATH, download
 from ml.explain import global_feature_importance
@@ -189,7 +189,12 @@ def train(horizon: int = 1) -> dict:
     metrics_path = report_path(horizon)
     model_path.parent.mkdir(parents=True, exist_ok=True)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(artifact, model_path)
+    joblib.dump(artifact, model_path, compress=JOBLIB_COMPRESSION)
+    artifact_size_kb = round(model_path.stat().st_size / 1024, 2)
+    artifact["artifact_size_kb"] = artifact_size_kb
+    joblib.dump(artifact, model_path, compress=JOBLIB_COMPRESSION)
+    artifact_size_kb = round(model_path.stat().st_size / 1024, 2)
+    report["artifact_size_kb"] = artifact_size_kb
     metrics_path.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
     print(f"Saved model artifact: {model_path}")

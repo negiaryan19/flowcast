@@ -12,6 +12,8 @@ from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegresso
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
+JOBLIB_COMPRESSION = 3
+
 
 def candidate_models() -> dict[str, object]:
     """Return deterministic non-baseline models used in every benchmark run."""
@@ -63,7 +65,7 @@ def fit_and_measure(
     predicted = model.predict(evaluation_features)  # type: ignore[attr-defined]
     inference_ms = (perf_counter() - inference_started) * 1000
     buffer = BytesIO()
-    joblib.dump(model, buffer)
+    joblib.dump(model, buffer, compress=JOBLIB_COMPRESSION)
     result = regression_metrics(evaluation_target, np.asarray(predicted))
     result.update(
         {
