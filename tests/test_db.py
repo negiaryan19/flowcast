@@ -52,10 +52,12 @@ def test_postgres_connect_kwargs_enforce_ssl_for_remote_hosts() -> None:
 
 def test_schema_sql_parses_into_expected_statements() -> None:
     statements = _sql_statements(SCHEMA_PATH.read_text(encoding="utf-8"))
-    assert len(statements) == 5
+    assert len(statements) == 10
     assert any("CREATE TABLE IF NOT EXISTS users" in stmt for stmt in statements)
     assert any("CREATE TABLE IF NOT EXISTS sessions" in stmt for stmt in statements)
     assert any("CREATE TABLE IF NOT EXISTS scenario_logs" in stmt for stmt in statements)
+    assert any("CREATE TABLE IF NOT EXISTS alert_preferences" in stmt for stmt in statements)
+    assert any("CREATE TABLE IF NOT EXISTS copilot_messages" in stmt for stmt in statements)
 
 
 def test_postgres_connection_error_never_leaks_credentials(

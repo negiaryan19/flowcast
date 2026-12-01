@@ -1,4 +1,4 @@
-"""Environment loading, database backend adapter, and scenario log persistence."""
+"""Environment loading, database backend adapter, and user-scoped persistence."""
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires_at);
 CREATE TABLE IF NOT EXISTS scenario_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '',
     model_version TEXT NOT NULL,
     overrides_json TEXT NOT NULL,
     baseline_prediction REAL NOT NULL,
@@ -48,6 +49,23 @@ CREATE TABLE IF NOT EXISTS scenario_logs (
 );
 CREATE INDEX IF NOT EXISTS scenario_logs_user_created_at_idx
     ON scenario_logs(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS alert_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    volume_threshold REAL NOT NULL DEFAULT 5000,
+    uncertainty_width_threshold REAL NOT NULL DEFAULT 1000,
+    dismissed_ids_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS copilot_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    tools_used_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS copilot_messages_user_idx
+    ON copilot_messages(user_id, id DESC);
 """
 
 
@@ -93,6 +111,14 @@ def _sql_statements(script: str) -> list[str]:
     return [stmt.strip() for stmt in "\n".join(lines).split(";") if stmt.strip()]
 
 
+def _decode_json(raw: Any, default: Any) -> Any:
+    if raw is None:
+        return default
+    if isinstance(raw, str):
+        return json.loads(raw)
+    return raw
+
+
 class DatabaseSession:
     """Uniform parameterized query wrapper for SQLite and PostgreSQL."""
 
@@ -103,13 +129,14 @@ class DatabaseSession:
     def _prepare(self, query: str) -> str:
         return query.replace("?", "%s") if self._is_postgres else query
 
-    def execute(self, query: str, params: tuple[Any, ...] = ()) -> None:
+    def execute(self, query: str, params: tuple[Any, ...] = ()) -> int:
         prepared = self._prepare(query)
         if self._is_postgres:
             with self._conn.cursor() as cur:
                 cur.execute(prepared, params)
-        else:
-            self._conn.execute(prepared, params)
+                return int(getattr(cur, "rowcount", 0) or 0)
+        cursor = self._conn.execute(prepared, params)
+        return int(cursor.rowcount or 0)
 
     def fetchone(self, query: str, params: tuple[Any, ...] = ()) -> Mapping[str, Any] | None:
         prepared = self._prepare(query)
@@ -159,6 +186,17 @@ class DatabaseBackend:
             conn.commit()
             self._schema_ready = True
 
+    def _ensure_sqlite_schema(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(SQLITE_SCHEMA)
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(scenario_logs)").fetchall()}
+        if "user_id" not in cols:
+            conn.execute(
+                "ALTER TABLE scenario_logs "
+                "ADD COLUMN user_id TEXT REFERENCES users(id) ON DELETE CASCADE"
+            )
+        if "name" not in cols:
+            conn.execute("ALTER TABLE scenario_logs ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+
     @contextmanager
     def session(self) -> Iterator[DatabaseSession]:
         if self.database_url is not None:
@@ -190,12 +228,14 @@ class DatabaseBackend:
         conn_sqlite.row_factory = sqlite3.Row
         try:
             conn_sqlite.execute("PRAGMA foreign_keys = ON")
-            conn_sqlite.executescript(SQLITE_SCHEMA)
+            self._ensure_sqlite_schema(conn_sqlite)
             yield DatabaseSession(conn_sqlite, is_postgres=False)
             conn_sqlite.commit()
-        except sqlite3.IntegrityError:
+        except sqlite3.IntegrityError as exc:
             conn_sqlite.rollback()
-            raise DuplicateKeyError("Duplicate record.") from None
+            if "unique" in str(exc).lower():
+                raise DuplicateKeyError("Duplicate record.") from None
+            raise StorageUnavailableError("Local database integrity error.") from None
         except sqlite3.Error:
             conn_sqlite.rollback()
             raise StorageUnavailableError("Local database operation failed.") from None
@@ -204,7 +244,7 @@ class DatabaseBackend:
 
 
 class ScenarioLogStore:
-    """Stores counterfactual weather scenario runs when persistent logging is enabled."""
+    """Stores user-scoped counterfactual weather scenarios when enabled."""
 
     def __init__(
         self, backend: DatabaseBackend | None = None, *, enabled: bool | None = None
@@ -227,16 +267,18 @@ class ScenarioLogStore:
         baseline_prediction: float,
         scenario_prediction: float,
         difference: float,
+        name: str = "",
     ) -> None:
         if not self.enabled:
             return
         with self.backend.session() as db:
             db.execute(
                 "INSERT INTO scenario_logs "
-                "(user_id, model_version, overrides_json, baseline_prediction, "
-                "scenario_prediction, difference) VALUES (?, ?, ?, ?, ?, ?)",
+                "(user_id, name, model_version, overrides_json, baseline_prediction, "
+                "scenario_prediction, difference) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     user_id,
+                    name.strip()[:80],
                     model_version,
                     json.dumps(overrides, sort_keys=True),
                     baseline_prediction,
@@ -250,20 +292,18 @@ class ScenarioLogStore:
             return []
         with self.backend.session() as db:
             rows = db.fetchall(
-                "SELECT id, model_version, overrides_json, baseline_prediction, "
+                "SELECT id, name, model_version, overrides_json, baseline_prediction, "
                 "scenario_prediction, difference, created_at "
                 "FROM scenario_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?",
                 (user_id, limit),
             )
         results: list[dict[str, Any]] = []
         for row in rows:
-            raw_overrides = row["overrides_json"]
-            overrides = (
-                json.loads(raw_overrides) if isinstance(raw_overrides, str) else dict(raw_overrides)
-            )
+            overrides = dict(_decode_json(row["overrides_json"], {}))
             results.append(
                 {
                     "id": int(row["id"]),
+                    "name": str(row["name"] or ""),
                     "model_version": row["model_version"],
                     "overrides": overrides,
                     "baseline_prediction": float(row["baseline_prediction"]),
@@ -273,3 +313,126 @@ class ScenarioLogStore:
                 }
             )
         return results
+
+    def rename(self, *, user_id: str, scenario_id: int, name: str) -> bool:
+        if not self.enabled:
+            return False
+        with self.backend.session() as db:
+            updated = db.execute(
+                "UPDATE scenario_logs SET name = ? WHERE id = ? AND user_id = ?",
+                (name.strip()[:80], scenario_id, user_id),
+            )
+        return updated > 0
+
+    def delete(self, *, user_id: str, scenario_id: int) -> bool:
+        if not self.enabled:
+            return False
+        with self.backend.session() as db:
+            deleted = db.execute(
+                "DELETE FROM scenario_logs WHERE id = ? AND user_id = ?",
+                (scenario_id, user_id),
+            )
+        return deleted > 0
+
+
+class AlertPreferenceStore:
+    """Persists user alert threshold settings and acknowledged alert IDs."""
+
+    def __init__(self, backend: DatabaseBackend | None = None) -> None:
+        self.backend = backend or DatabaseBackend()
+
+    def get(self, user_id: str) -> dict[str, Any]:
+        with self.backend.session() as db:
+            row = db.fetchone(
+                "SELECT volume_threshold, uncertainty_width_threshold, dismissed_ids_json "
+                "FROM alert_preferences WHERE user_id = ?",
+                (user_id,),
+            )
+        if not row:
+            return {
+                "volume_threshold": 5000.0,
+                "uncertainty_width_threshold": 1000.0,
+                "dismissed_ids": [],
+            }
+        return {
+            "volume_threshold": float(row["volume_threshold"]),
+            "uncertainty_width_threshold": float(row["uncertainty_width_threshold"]),
+            "dismissed_ids": list(_decode_json(row["dismissed_ids_json"], [])),
+        }
+
+    def save(
+        self,
+        user_id: str,
+        *,
+        volume_threshold: float,
+        uncertainty_width_threshold: float,
+        dismissed_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        current = self.get(user_id)
+        dismissed = (
+            list(dict.fromkeys(dismissed_ids))[:100]
+            if dismissed_ids is not None
+            else current["dismissed_ids"]
+        )
+        with self.backend.session() as db:
+            db.execute(
+                "INSERT INTO alert_preferences "
+                "(user_id, volume_threshold, uncertainty_width_threshold, dismissed_ids_json) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET "
+                "volume_threshold = excluded.volume_threshold, "
+                "uncertainty_width_threshold = excluded.uncertainty_width_threshold, "
+                "dismissed_ids_json = excluded.dismissed_ids_json, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (
+                    user_id,
+                    volume_threshold,
+                    uncertainty_width_threshold,
+                    json.dumps(dismissed),
+                ),
+            )
+        return {
+            "volume_threshold": float(volume_threshold),
+            "uncertainty_width_threshold": float(uncertainty_width_threshold),
+            "dismissed_ids": dismissed,
+        }
+
+
+class CopilotChatStore:
+    """Stores user-scoped Copilot conversation messages."""
+
+    def __init__(self, backend: DatabaseBackend | None = None) -> None:
+        self.backend = backend or DatabaseBackend()
+
+    def append(
+        self, *, user_id: str, role: str, content: str, tools_used: list[str] | None = None
+    ) -> None:
+        with self.backend.session() as db:
+            db.execute(
+                "INSERT INTO copilot_messages (user_id, role, content, tools_used_json) "
+                "VALUES (?, ?, ?, ?)",
+                (user_id, role, content, json.dumps(tools_used or [])),
+            )
+
+    def list_recent(self, *, user_id: str, limit: int = 30) -> list[dict[str, Any]]:
+        with self.backend.session() as db:
+            rows = db.fetchall(
+                "SELECT id, role, content, tools_used_json, created_at "
+                "FROM copilot_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                (user_id, limit),
+            )
+        messages = [
+            {
+                "id": int(row["id"]),
+                "role": str(row["role"]),
+                "content": str(row["content"]),
+                "tools_used": list(_decode_json(row["tools_used_json"], [])),
+                "created_at": str(row["created_at"]),
+            }
+            for row in reversed(rows)
+        ]
+        return messages
+
+    def clear(self, *, user_id: str) -> None:
+        with self.backend.session() as db:
+            db.execute("DELETE FROM copilot_messages WHERE user_id = ?", (user_id,))
