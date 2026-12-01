@@ -15,16 +15,28 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from api.db import ScenarioLogStore, StorageUnavailableError, load_local_env
+from api.copilot import (
+    TOOL_DECLARATIONS,
+    CopilotUnavailableError,
+    answer_question,
+    copilot_configured,
+)
+from api.db import (
+    AlertPreferenceStore,
+    CopilotChatStore,
+    ScenarioLogStore,
+    StorageUnavailableError,
+    load_local_env,
+)
 
 load_local_env()
 
-from api.auth import COOKIE_NAME, auth_store  # noqa: E402
+from api.auth import COOKIE_NAME, auth_store, check_origin  # noqa: E402
 from api.auth import router as auth_router  # noqa: E402
 from ml.data import FEATURE_COLUMNS  # noqa: E402
 from ml.explain import local_feature_contributions  # noqa: E402
 from ml.intervals import forecast_intervals  # noqa: E402
-from ml.scenarios import weather_scenario_features  # noqa: E402
+from ml.scenarios import scenario_distribution_warnings, weather_scenario_features  # noqa: E402
 from ml.shap_explain import ShapUnavailableError, explain_with_shap  # noqa: E402
 from ml.train import SUPPORTED_HORIZONS, artifact_path  # noqa: E402
 
@@ -93,16 +105,22 @@ class ShapForecastExplanation(BaseModel):
     base_value: float
     predicted_volume: float = Field(ge=0)
     contributions: list[ShapContribution]
+    summary: str = ""
     disclaimer: str
 
 
 class WeatherScenarioRequest(BaseModel):
     """Counterfactual conditions for the next-hour forecast input."""
 
+    name: str | None = Field(default=None, max_length=80)
     temp: float | None = Field(default=None, ge=180, le=330)
     rain_1h: float | None = Field(default=None, ge=0, le=300)
     snow_1h: float | None = Field(default=None, ge=0, le=100)
     clouds_all: float | None = Field(default=None, ge=0, le=100)
+
+
+class ScenarioRenameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
 
 
 class WeatherScenarioResponse(BaseModel):
@@ -110,6 +128,7 @@ class WeatherScenarioResponse(BaseModel):
     scenario_prediction: float = Field(ge=0)
     difference: float
     overrides: dict[str, float]
+    warnings: list[str] = Field(default_factory=list)
     units: str
     model_version: str
     disclaimer: str
@@ -117,6 +136,7 @@ class WeatherScenarioResponse(BaseModel):
 
 class ScenarioLogEntry(BaseModel):
     id: int
+    name: str = ""
     model_version: str
     overrides: dict[str, float]
     baseline_prediction: float = Field(ge=0)
@@ -144,8 +164,47 @@ class TrafficAnomaly(BaseModel):
     predicted: float = Field(ge=0)
     is_anomaly: bool
     normality_score: float
+    z_score: float | None = None
+    method: str = "isolation_forest"
     severity: str
     signals: list[AnomalySignal]
+
+
+class TrafficAlert(BaseModel):
+    id: str = ""
+    kind: str
+    severity: str
+    title: str
+    detail: str
+    timestamp: str
+    read: bool = False
+
+
+class TrafficAlertResponse(BaseModel):
+    evaluated_at: str
+    alerts: list[TrafficAlert]
+    unread_count: int = 0
+    disclaimer: str
+
+
+class AlertPreferencesRequest(BaseModel):
+    volume_threshold: float = Field(ge=0, le=50000)
+    uncertainty_width_threshold: float = Field(gt=0, le=50000)
+
+
+class AlertAcknowledgeRequest(BaseModel):
+    alert_ids: list[str] = Field(min_length=1, max_length=50)
+
+
+class CopilotChatRequest(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+    horizon: int = 1
+
+
+class CopilotChatResponse(BaseModel):
+    answer: str
+    tools_used: list[str]
+    model: str
 
 
 class TrafficPatternPoint(BaseModel):
@@ -225,6 +284,8 @@ class ModelStore:
 
 store = ModelStore()
 scenario_logs = ScenarioLogStore()
+alert_prefs = AlertPreferenceStore()
+copilot_chats = CopilotChatStore()
 
 
 def require_supported_horizon(horizon: int) -> None:
@@ -257,7 +318,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -304,6 +365,12 @@ def health() -> HealthResponse:
 def model_metadata(horizon: int = 1) -> dict[str, Any]:
     require_supported_horizon(horizon)
     artifact = store.require(horizon)
+    model_file = store.path_for_horizon(horizon)
+    size_kb = (
+        round(model_file.stat().st_size / 1024, 2)
+        if model_file.is_file()
+        else artifact.get("artifact_size_kb")
+    )
     return {
         "model_version": artifact["model_version"],
         "model_name": artifact["champion"],
@@ -321,9 +388,14 @@ def model_metadata(horizon: int = 1) -> dict[str, Any]:
         "evaluation_periods": artifact.get("evaluation_periods", {}),
         "row_counts": artifact.get("row_counts", {}),
         "error_analysis": artifact.get("error_analysis", {}),
+        "diagnostics": artifact.get("diagnostics", {}),
+        "monitoring": artifact.get("monitoring", {}),
         "data_quality": artifact.get("data_quality", {}),
         "prediction_intervals": artifact.get("prediction_intervals", {}),
+        "global_feature_importance": artifact.get("global_feature_importance", []),
+        "traffic_pattern_summary": artifact.get("traffic_pattern_summary", {}),
         "anomaly_training_period": artifact.get("anomaly_training_period"),
+        "artifact_size_kb": size_kb,
     }
 
 
@@ -400,6 +472,7 @@ def explain_latest_forecast_with_shap(horizon: int = 1) -> ShapForecastExplanati
         base_value=result["base_value"],
         predicted_volume=max(0.0, result["prediction"]),
         contributions=result["contributions"][:10],
+        summary=result.get("summary", ""),
         disclaimer="SHAP values explain this trained model's output; they do not prove causation.",
     )
 
@@ -415,6 +488,24 @@ def hourly_traffic_pattern() -> list[TrafficPatternPoint]:
             detail="This model artifact does not include traffic patterns. Retrain the model.",
         )
     return [TrafficPatternPoint(**point) for point in pattern]
+
+
+@app.get("/api/v1/intelligence/summary")
+def traffic_intelligence_summary() -> dict[str, Any]:
+    """Return observed weekday, weekend, holiday, and peak-hour statistics."""
+    artifact = store.require()
+    summary = artifact.get("traffic_pattern_summary")
+    if not summary:
+        raise HTTPException(
+            status_code=409,
+            detail="This model artifact does not include traffic summaries. Retrain the model.",
+        )
+    return {
+        "source": artifact["source"],
+        "source_period": artifact["source_period"],
+        "location": artifact["location"],
+        "summary": summary,
+    }
 
 
 @app.get("/api/v1/intelligence/anomalies", response_model=list[TrafficAnomaly])
@@ -442,6 +533,154 @@ def recent_traffic_anomalies(limit: int = 24, horizon: int = 1) -> list[TrafficA
     ]
 
 
+@app.get("/api/v1/intelligence/alerts", response_model=TrafficAlertResponse)
+def intelligent_traffic_alerts(
+    request: Request,
+    volume_threshold: float | None = None,
+    uncertainty_width_threshold: float | None = None,
+    horizon: int = 1,
+) -> TrafficAlertResponse:
+    """Evaluate explainable advisory alerts from historical model outputs only."""
+    require_supported_horizon(horizon)
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    prefs = (
+        alert_prefs.get(user.id)
+        if user is not None
+        else {
+            "volume_threshold": 5000.0,
+            "uncertainty_width_threshold": 1000.0,
+            "dismissed_ids": [],
+        }
+    )
+    resolved_volume = float(
+        volume_threshold if volume_threshold is not None else prefs["volume_threshold"]
+    )
+    resolved_width = float(
+        uncertainty_width_threshold
+        if uncertainty_width_threshold is not None
+        else prefs["uncertainty_width_threshold"]
+    )
+    if resolved_volume < 0 or resolved_width <= 0:
+        raise HTTPException(status_code=422, detail="Alert thresholds must be positive.")
+
+    artifact = store.require(horizon)
+    alerts: list[TrafficAlert] = []
+    dismissed = set(prefs.get("dismissed_ids", []))
+    issue_time = artifact["latest_issue_time"]
+    if artifact.get("model") is not None:
+        latest_input = pd.DataFrame([artifact["latest_features"]], columns=FEATURE_COLUMNS)
+        prediction = max(0.0, float(artifact["model"].predict(latest_input)[0]))
+    else:
+        prediction = float(artifact["latest_baselines"][artifact["champion"]])
+    if prediction >= resolved_volume:
+        alert_id = f"volume_threshold:{horizon}:{issue_time}"
+        alerts.append(
+            TrafficAlert(
+                id=alert_id,
+                kind="volume_threshold",
+                severity="high" if prediction >= resolved_volume * 1.2 else "medium",
+                title="High forecast traffic volume",
+                detail=(
+                    f"The {horizon}-hour historical forecast is {round(prediction, 1)} "
+                    f"vehicles/hour, above the configured threshold of {resolved_volume}."
+                ),
+                timestamp=issue_time,
+                read=alert_id in dismissed,
+            )
+        )
+    intervals = forecast_intervals(prediction, artifact.get("prediction_intervals", {}))
+    interval_95 = intervals.get("95")
+    if interval_95 and interval_95["upper"] - interval_95["lower"] >= resolved_width:
+        alert_id = f"forecast_uncertainty:{horizon}:{issue_time}"
+        alerts.append(
+            TrafficAlert(
+                id=alert_id,
+                kind="forecast_uncertainty",
+                severity="medium",
+                title="Wide forecast uncertainty",
+                detail=(
+                    "The 95% calibrated interval is wider than the configured advisory threshold; "
+                    "review conditions before operational action."
+                ),
+                timestamp=issue_time,
+                read=alert_id in dismissed,
+            )
+        )
+    for point in artifact.get("history", [])[-1:]:
+        anomaly = point.get("anomaly", {})
+        if anomaly.get("is_anomaly"):
+            alert_id = f"traffic_anomaly:{horizon}:{point['timestamp']}"
+            alerts.append(
+                TrafficAlert(
+                    id=alert_id,
+                    kind="traffic_anomaly",
+                    severity=anomaly["severity"],
+                    title="Recent unusual traffic pattern",
+                    detail=(
+                        "The latest held-out historical input differs from the training operating "
+                        "envelope. This is a triage signal, not a confirmed incident."
+                    ),
+                    timestamp=point["timestamp"],
+                    read=alert_id in dismissed,
+                )
+            )
+    return TrafficAlertResponse(
+        evaluated_at=issue_time,
+        alerts=alerts,
+        unread_count=sum(1 for alert in alerts if not alert.read),
+        disclaimer=(
+            "Alerts are model-derived historical decision-support signals, not live incident "
+            "notifications or guarantees of traffic conditions."
+        ),
+    )
+
+
+@app.get("/api/v1/intelligence/alerts/preferences")
+def get_alert_preferences(request: Request) -> dict[str, Any]:
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to manage alert preferences.")
+    try:
+        return alert_prefs.get(user.id)
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Alert preferences storage is temporarily unavailable.") from exc
+
+
+@app.put("/api/v1/intelligence/alerts/preferences")
+def update_alert_preferences(request: Request, payload: AlertPreferencesRequest) -> dict[str, Any]:
+    check_origin(request)
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to update alert preferences.")
+    try:
+        return alert_prefs.save(
+            user.id,
+            volume_threshold=payload.volume_threshold,
+            uncertainty_width_threshold=payload.uncertainty_width_threshold,
+        )
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Alert preferences storage is temporarily unavailable.") from exc
+
+
+@app.post("/api/v1/intelligence/alerts/acknowledge")
+def acknowledge_alerts(request: Request, payload: AlertAcknowledgeRequest) -> dict[str, Any]:
+    check_origin(request)
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to acknowledge alerts.")
+    try:
+        current = alert_prefs.get(user.id)
+        updated_ids = list(dict.fromkeys([*current["dismissed_ids"], *payload.alert_ids]))
+        return alert_prefs.save(
+            user.id,
+            volume_threshold=current["volume_threshold"],
+            uncertainty_width_threshold=current["uncertainty_width_threshold"],
+            dismissed_ids=updated_ids,
+        )
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Alert preferences storage is temporarily unavailable.") from exc
+
+
 @app.post("/api/v1/scenarios/weather", response_model=WeatherScenarioResponse)
 def weather_scenario(request: Request, payload: WeatherScenarioRequest) -> WeatherScenarioResponse:
     """Score a bounded weather counterfactual using the loaded model artifact."""
@@ -452,7 +691,7 @@ def weather_scenario(request: Request, payload: WeatherScenarioRequest) -> Weath
             detail="Weather scenarios require a trained regression model artifact.",
         )
 
-    overrides = payload.model_dump(exclude_none=True)
+    overrides = payload.model_dump(exclude_none=True, exclude={"name"})
     if not overrides:
         raise HTTPException(status_code=422, detail="Provide at least one weather override.")
     try:
@@ -469,11 +708,13 @@ def weather_scenario(request: Request, payload: WeatherScenarioRequest) -> Weath
     baseline = max(0.0, round(baseline, 1))
     scenario = max(0.0, round(scenario, 1))
     difference = round(scenario - baseline, 1)
+    warnings = scenario_distribution_warnings(overrides)
     user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
     if user:
         try:
             scenario_logs.record(
                 user_id=user.id,
+                name=(payload.name or "").strip(),
                 model_version=artifact["model_version"],
                 overrides=overrides,
                 baseline_prediction=baseline,
@@ -488,6 +729,7 @@ def weather_scenario(request: Request, payload: WeatherScenarioRequest) -> Weath
         scenario_prediction=scenario,
         difference=difference,
         overrides=overrides,
+        warnings=warnings,
         units=artifact["units"],
         model_version=artifact["model_version"],
         disclaimer=(
@@ -509,6 +751,128 @@ def recent_scenarios(request: Request, limit: int = 10) -> list[ScenarioLogEntry
         return [ScenarioLogEntry(**entry) for entry in entries]
     except StorageUnavailableError as exc:
         raise HTTPException(503, "Scenario storage is temporarily unavailable.") from exc
+
+
+@app.patch("/api/v1/scenarios/{scenario_id}")
+def rename_scenario(
+    scenario_id: int, request: Request, payload: ScenarioRenameRequest
+) -> dict[str, Any]:
+    check_origin(request)
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to manage saved scenarios.")
+    try:
+        if not scenario_logs.rename(user_id=user.id, scenario_id=scenario_id, name=payload.name):
+            raise HTTPException(status_code=404, detail="Saved scenario not found.")
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Scenario storage is temporarily unavailable.") from exc
+    return {"id": scenario_id, "name": payload.name.strip()}
+
+
+@app.delete("/api/v1/scenarios/{scenario_id}")
+def delete_scenario(scenario_id: int, request: Request) -> dict[str, int]:
+    check_origin(request)
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to delete saved scenarios.")
+    try:
+        if not scenario_logs.delete(user_id=user.id, scenario_id=scenario_id):
+            raise HTTPException(status_code=404, detail="Saved scenario not found.")
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Scenario storage is temporarily unavailable.") from exc
+    return {"deleted": scenario_id}
+
+
+@app.get("/api/v1/system/monitoring")
+def system_monitoring(horizon: int = 1) -> dict[str, Any]:
+    require_supported_horizon(horizon)
+    artifact = store.require(horizon)
+    model_file = store.path_for_horizon(horizon)
+    size_kb = (
+        round(model_file.stat().st_size / 1024, 2)
+        if model_file.is_file()
+        else artifact.get("artifact_size_kb")
+    )
+    return {
+        "service_version": "0.3.0",
+        "database_backend": auth_store.backend_name,
+        "copilot_configured": copilot_configured(),
+        "horizon_hours": horizon,
+        "available_horizons": store.available_horizons(),
+        "model_version": artifact["model_version"],
+        "champion": artifact["champion"],
+        "artifact_size_kb": size_kb,
+        "trained_at": artifact.get("trained_at"),
+        "latest_issue_time": artifact.get("latest_issue_time"),
+        "monitoring": artifact.get("monitoring", {}),
+        "evaluation": artifact.get("evaluation", {}),
+    }
+
+
+@app.get("/api/v1/copilot/status")
+def get_copilot_status() -> dict[str, Any]:
+    return {
+        "configured": copilot_configured(),
+        "provider": "gemini",
+        "tools": [tool["name"] for tool in TOOL_DECLARATIONS],
+        "detail": (
+            "AI Copilot is ready with grounded read-only FlowCast tools."
+            if copilot_configured()
+            else "Set GEMINI_API_KEY on the server to enable AI Copilot answers."
+        ),
+    }
+
+
+@app.get("/api/v1/copilot/history")
+def get_copilot_history(request: Request) -> list[dict[str, Any]]:
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to view Copilot conversation history.")
+    try:
+        return copilot_chats.list_recent(user_id=user.id)
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Copilot chat history is temporarily unavailable.") from exc
+
+
+@app.delete("/api/v1/copilot/history")
+def clear_copilot_history(request: Request) -> dict[str, str]:
+    check_origin(request)
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    if user is None:
+        raise HTTPException(
+            status_code=401, detail="Sign in to clear Copilot conversation history."
+        )
+    try:
+        copilot_chats.clear(user_id=user.id)
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Copilot chat history is temporarily unavailable.") from exc
+    return {"status": "cleared"}
+
+
+@app.post("/api/v1/copilot/chat", response_model=CopilotChatResponse)
+def copilot_chat(request: Request, payload: CopilotChatRequest) -> CopilotChatResponse:
+    check_origin(request)
+    require_supported_horizon(payload.horizon)
+    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+    history = copilot_chats.list_recent(user_id=user.id, limit=6) if user else []
+    try:
+        result = answer_question(
+            payload.question, store, history=history, horizon=payload.horizon
+        )
+    except CopilotUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if user:
+        try:
+            copilot_chats.append(user_id=user.id, role="user", content=payload.question.strip())
+            copilot_chats.append(
+                user_id=user.id,
+                role="assistant",
+                content=result["answer"],
+                tools_used=result["tools_used"],
+            )
+        except StorageUnavailableError:
+            logger.warning("Unable to persist Copilot chat exchange.")
+    return CopilotChatResponse(**result)
 
 
 @app.get("/api/v1/history", response_model=list[HistoryPoint])
