@@ -11,8 +11,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY api ./api
 COPY db ./db
 COPY ml ./ml
-COPY data ./data
+
+RUN python -m ml.train && rm -rf /app/data/raw/*.zip
 
 EXPOSE 8000
 
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
