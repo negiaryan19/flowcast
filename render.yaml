@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: flowcast-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: FLOWCAST_MODEL_PATH
+        value: artifacts/traffic_volume_1h.joblib
+      - key: FLOWCAST_COOKIE_SECURE
+        value: "true"
+      - key: FLOWCAST_COOKIE_SAMESITE
+        value: none
+      - key: FLOWCAST_ALLOW_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
