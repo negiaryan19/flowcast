@@ -1,135 +1,147 @@
-# FlowCast internship project review report
+# FlowCast internship mentor review
 
-**Organization:** Intermo  
-**Project:** FlowCast — AI-Powered Smart Traffic Flow Prediction Platform  
-**Report date:** 24 November 2026  
-**Proposed project period:** 23 November–23 December 2026  
-**Report type:** Progress report and implementation proposal
-**Repository:** [negiaryan19/flowcast](https://github.com/negiaryan19/flowcast)
+Verified locally on 2–3 December 2026 (Asia/Kolkata) on readiness branch `codex/readiness-2026-12-03` (synced with `origin/main` `6145a16`). This report supersedes the earlier 1-hour / Gradient Boosting report. The five verified artifacts are version **0.5.0-h1 / h3 / h6 / h12 / h24**. No PR merge to `main` or live deployment was performed.
 
-## Project summary
+## Submission scope
 
-FlowCast aims to help users understand traffic patterns and anticipate changes through machine learning and an interactive 3D dashboard. The original brief covers traffic volume, congestion, travel time, and accident risk using traffic, weather, and calendar data.
+FlowCast forecasts **hourly traffic volume, in vehicles/hour**, at the historical I-94 westbound ATR 301 corridor near Minneapolis–St Paul. It uses the UCI Metro Interstate Traffic Volume dataset from **2 October 2012 to 30 September 2018**. The UI is a historical replay, and animated 3D vehicles are simulated representations of volume. Road colors and vehicle positions are not live measured congestion or GPS traces.
 
-For the one-month internship delivery, the proposed core is a reproducible traffic-volume forecasting system, a backend prediction API, and a 3D map interface displaying historical observations and forecasts. Congestion and travel-time estimation are conditional extensions. Validated accident-risk prediction is proposed as future work because it requires additional matched collision and traffic-exposure data. This narrower scope is submitted for mentor review, rather than presented as an approved change to the brief.
+The existing FastAPI, React, MapLibre, account storage and model-artifact architecture are retained. The original brief's congestion, journey-time and accident-risk outputs still require suitable matched data and separate validation. Mentor acceptance of this narrower evaluated core remains necessary.
 
-## Current progress
+## What already worked and what changed
 
-Development began on 23 November from a repository containing two initial commits and empty starter files. The active `codex/one-month-build` branch now contains the data pipeline, trained model, forecast API, responsive 3D dashboard, tests, and project documentation. The current implementation uses historical data locally and has not been deployed.
-
-| Work area | Current status | Next deliverable |
+| Area | Existing capability | Verified correction in this review |
 | --- | --- | --- |
-| Scope and planning | One-month plan and mentor report prepared | Mentor feedback on scope |
-| Data | Reproducible UCI download, cleaning, features and dataset card implemented | Review duplicate and missing-period policy |
-| Machine learning | Persistence, weekly baseline and gradient boosting evaluated | Mentor review of results and error analysis |
-| Backend | FastAPI metadata, forecast/replay and local account/session endpoints implemented | Add deployment configuration after hosting decision |
-| Frontend | Seven-view React workspace, login, MapLibre 3D/2D map, replay and exports implemented | Collect mentor feedback and test on target device |
-| Testing and delivery | 30 backend tests, Python lint, TypeScript check, production build and npm audit pass locally | Record final demonstration and choose hosting |
+| Forecasting | Five horizons, six candidates, issue-time features, compressed models | Purge overlapping target labels at every partition boundary; independent calibration; explicit issue/target times; retrain all horizons |
+| Replay | Historical selection, chart, map and forecast cards | One identity ties prediction, actual, error, interval, SHAP, alerts, monitoring and scenarios together; stale requests cannot replace a newer selection |
+| Explainability | Tree SHAP and separate sensitivity analysis | Use the selected model and exact feature row; show all additive contributions and honest unsupported states |
+| Copilot | Gemini backend function-calling integration | Require successful tools, validate selection and ownership, reject missing data/context mismatches; factual output comes from server-rendered evidence |
+| Anomalies/alerts | Isolation Forest, rolling statistics, thresholds | Fit normalization on training data; attach observation timestamps/method/scores; distinguish observed anomalies from issued forecasts |
+| Monitoring | Retrospective test diagnostics and drift | Add an as-of replay window with available observations only, counts, pending labels and an insufficient-data state |
+| Weather scenarios | Numeric overrides, local persistence, rename/delete/export | Preserve forecast identity; change only weather; use measured training ranges; verify cross-account isolation; invalidate stale input results |
+| Verification | Existing backend tests and two browser workflows | 158 backend checks (150 standard + 5 artifact + 3 PostgreSQL 17), 1 frontend config test, 19 browser tests, `npm audit`, Ruff/format/typecheck/build, and clean Docker smoke test |
 
-The chronological held-out test period contains 4,128 prepared observations from April to September 2018. Gradient boosting achieved MAE 136.95 vehicles/hour and RMSE 206.83. The weekly seasonal baseline achieved MAE 297.79 and RMSE 618.26, so the model reduced test MAE by about 54%. These results measure historical forecast error for one corridor. Response time, local traffic generalization, operational impact, and revenue have not been measured.
+## Held-out evaluation
 
-The implementation branch is pushed to GitHub in [draft PR #6](https://github.com/negiaryan19/flowcast/pull/6). Both frontend and backend jobs passed in [GitHub Actions](https://github.com/negiaryan19/flowcast/actions/runs/45321336232) for implementation commit `cd3f0b0`. The pull request remains open for review; deployment is pending.
+| Horizon | Champion / version | MAE (veh/h) | RMSE (veh/h) | WAPE | Test samples | 90% coverage |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| +1h | Random Forest / 0.5.0-h1 | 135.71 | 208.65 | 4.04% | 4,128 | 94.69% |
+| +3h | Random Forest / 0.5.0-h3 | 172.52 | 278.12 | 5.14% | 4,121 | 96.41% |
+| +6h | Random Forest / 0.5.0-h6 | 189.48 | 315.76 | 5.65% | 4,109 | 96.57% |
+| +12h | Random Forest / 0.5.0-h12 | 205.66 | 364.07 | 6.12% | 4,096 | 96.34% |
+| +24h | Random Forest / 0.5.0-h24 | 204.59 | 386.71 | 6.08% | 4,087 | 97.04% |
 
-## Verification recorded on 24 November
+Random Forest won **validation MAE** at every horizon. It uses 80 trees, maximum depth 14 and minimum leaf size 4. The test table reports the validation-selected champion, even if another candidate happens to score better on test (for example, +1h Gradient Boosting test MAE is 135.51, but its validation MAE is worse). WAPE is total absolute error divided by total observed volume; it is not a classification accuracy score.
 
-- All 30 Python tests and Ruff checks pass locally; TypeScript and the Vite production build pass.
-- Desktop and 390px mobile layouts reviewed in the in-app browser. The production build renders the 3D map and its bundled worker.
-- Tested public demo entry, replay play/pause, 2D switching, history range/filter, command search and keyboard chart selection.
-- Downloaded CSV verified: 48 observations with source-local timestamps, actual values, predictions and absolute errors.
-- Tested local account creation, incorrect-password handling, sign-in, session persistence across reload and sign-out using a synthetic test account.
-- Screenshots: [login](docs/screenshots/login.jpg), [dashboard](docs/screenshots/dashboard.jpg), [mobile login](docs/screenshots/login-mobile.jpg), [mobile dashboard](docs/screenshots/dashboard-mobile.jpg).
+Persistence, the weekly seasonal forecast and all learned candidates share the same eligible samples within each horizon:
 
-Known verification limits: the map dependency produces a large-chunk build advisory; the external basemap reports a missing decorative wood-pattern sprite although the map renders. Formal FPS/load-time benchmarking, offline/WebGL-disabled testing, production deployment are still pending. A Starlette/AnyIO deprecation warning appears in the test run.
+| Horizon | Persistence test MAE | Weekly seasonal test MAE | RF validation MAE | RF test MAE | Purged rows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| +1h | 587.60 | 297.79 | 163.06 | 135.71 | 3 |
+| +3h | 1504.31 | 298.07 | 219.73 | 172.52 | 9 |
+| +6h | 2407.42 | 296.47 | 250.15 | 189.48 | 18 |
+| +12h | 3246.31 | 295.95 | 273.35 | 205.66 | 36 |
+| +24h | 541.02 | 296.12 | 285.45 | 204.59 | 72 |
 
-## Objectives and proposed scope
+All MAE values above are vehicles/hour. A baseline is eligible to win; none won this run.
 
-| Deliverable | One-month commitment proposed for review |
-| --- | --- |
-| Traffic-volume forecasting | Core: predict one hour ahead, with longer horizons only after the initial pipeline is verified |
-| Data preparation | Core: document provenance, clean duplicates and invalid values, handle missing periods, preserve timestamp meaning |
-| Model comparison | Core: compare persistence and seasonal baselines with gradient boosting |
-| Prediction API | Core: serve a saved model and return prediction, units, timestamps, source and model version |
-| 3D dashboard | Core: map navigation, source-location selection, observed/forecast chart, historical replay, export and 2D fallback |
-| Congestion prediction | Conditional: requires suitable speed observations and a documented congestion definition |
-| Travel-time estimation | Conditional: requires route geometry and speed or trip observations; label unvalidated estimates clearly |
-| Accident-risk prediction | Future work unless suitable matched data and sufficient time are secured |
-| Live monitoring and monetization | Post-submission work; the core demonstration uses historical data |
+## Evaluation integrity and uncertainty
 
-Completing the proposed core would demonstrate an end-to-end forecasting application. It would not establish completion of all four predictive capabilities in the original brief without mentor-approved scope adjustment.
+Eligible issue-time rows are divided chronologically into 70% training, 7.5% validation for model selection, 7.5% independent interval calibration, and 15% final test. For every boundary, an earlier row is excluded unless its target is strictly before the next period's first issue time. This removes 3 / 9 / 18 / 36 / 72 rows for horizons 1 / 3 / 6 / 12 / 24. Timestamp-based hourly alignment prevents gaps or duplicate source rows from shifting a horizon.
 
-## Dataset and methodology
+Weather, traffic lags and rolling features use observations available at issue time. No target-hour observed weather is supplied to these models. Persistence uses volume at issue time; the seasonal baseline uses volume at target minus 168 hours. Duplicate source rows are aggregated, traffic gaps remain missing, and weather is forward-filled at most three hours.
 
-The implemented starter source is [UCI Metro Interstate Traffic Volume](https://archive.ics.uci.edu/dataset/492/metro+interstate+traffic+volume), which contains historical hourly traffic with weather and holiday features for an I-94 corridor in Minnesota. It supports a volume experiment, not a claim of local Indian-road performance or citywide coverage. Attribution will be retained.
+Intervals are calibrated from absolute residuals in the independent calibration partition. The test set measures coverage and width; it does not set the interval quantiles. Widths below are vehicles/hour.
 
-The pipeline resolves repeated timestamps, rejects implausible weather, builds lagged traffic/calendar features and splits observations chronologically. Version 0.2.0 corrects earlier weather interpolation: short weather gaps now use past observations only, and the literal non-holiday label `None` is preserved. The model was retrained and all reported metrics were regenerated after these corrections. Features use information available at their issue time; future observed traffic and target-hour observed weather are excluded.
+| Horizon | Calibration n | 80% coverage / width | 90% coverage / width | 95% coverage / width |
+| --- | ---: | ---: | ---: | ---: |
+| +1h | 2063 | 87.26% / 541.49 | 94.69% / 770.23 | 97.77% / 1042.67 |
+| +3h | 2057 | 86.68% / 661.57 | 96.41% / 1084.02 | 98.59% / 1572.76 |
+| +6h | 2049 | 87.10% / 720.29 | 96.57% / 1256.95 | 98.61% / 1844.36 |
+| +12h | 2035 | 87.33% / 783.31 | 96.34% / 1336.54 | 98.17% / 1962.75 |
+| +24h | 2019 | 89.70% / 872.39 | 97.04% / 1473.79 | 98.24% / 2026.44 |
 
-Persistence and same-hour-last-week predictions establish reference performance. Gradient boosting is compared using mean absolute error (MAE) and root mean squared error (RMSE). Detailed peak-hour error analysis is still pending. The final test period will remain untouched during model selection. If the learned model does not outperform the baseline, the result will be reported honestly and the stronger method will remain available.
+Coverage above the nominal level indicates conservative intervals on this test period. Temporal dependence, dataset shift and reuse of this historical benchmark during development limit any generalization claim; nominal coverage is not guaranteed for future live traffic.
 
-The proposed improvement target was at least 10% lower validation MAE than the stronger baseline. Gradient boosting recorded validation MAE 167.19, compared with 394.44 for the weekly seasonal baseline. Forecast intervals are still deferred until they can be calibrated and evaluated.
+The [model card](MODEL_CARD.md) records every partition boundary. The machine-readable [evaluation snapshot](docs/evaluation-2026-12-02.json) includes the dataset SHA-256, versions, sample counts, all candidate metrics and interval results. Raw data and binary artifacts remain local ignored outputs.
 
-## Technical design and 3D experience
+## Test evidence and reproduction
 
-| Layer | Proposed technology and responsibility |
-| --- | --- |
-| Data and modeling | Implemented with Python, pandas and scikit-learn |
-| Backend | Implemented with FastAPI and a versioned local model artifact |
-| Frontend | Implemented with React, TypeScript and Vite |
-| 3D mapping | Implemented with MapLibre GL JS, OpenFreeMap tiles and building extrusion |
-| Storage | Local dataset/model files and SQLite accounts with hashed passwords and session tokens |
-| Verification | Python tests, lint, TypeScript checking, production build, dependency audit and browser review completed locally |
+Run from the repository root unless noted:
 
-Data will flow from ingestion and validation to feature generation, model training, evaluation, saved artifact, API, and dashboard. Training will remain separate from API requests.
+```bash
+FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= FLOWCAST_VERIFY_ARTIFACTS=true \
+/Users/aryannegi/.venvs/flowcast/bin/python -m pytest tests -ra
 
-The user will select the represented location and historical time, view an observed-versus-predicted chart, and inspect the forecast's units, horizon and provenance. The map will show the geography supported by the dataset. A single corridor model will not be presented as forecasting every road in a city.
+/Users/aryannegi/.venvs/flowcast/bin/ruff check api ml tests utils
 
-The redesigned frontend uses an ivory workspace, charcoal navigation, lime accents and a dark 3D map. The login page includes an illustrative isometric city. Overview, network explorer, forecast history, model lab, reports, data sources and settings are implemented. Replay and chart selection update the selected historical forecast; users can download CSV history, export model evaluation JSON and print a mentor summary. A 2D/table alternative will support devices without usable WebGL. Any later animated vehicles will be labeled simulated unless based on actual permitted trajectories. [MapLibre's building example](https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/) establishes the proposed rendering approach.
+cd frontend
+npm audit --audit-level=high
+npm run format:check
+npm run check
+npm run test:config
+npm run build
+npm run test:e2e
+```
 
-## One month schedule and review points
+The backend run passes **155 tests** (`150` standard + `5` opt-in real-artifact checks, with `3` PostgreSQL integration tests skipped unless `FLOWCAST_TEST_DATABASE_URL` points to a disposable PostgreSQL instance, where all **158** pass). Playwright passes **19 tests** using local Chrome alongside `node --test tests/config.test.mjs`, Ruff, Prettier, `npm audit`, TypeScript, and clean-context Docker verification (`PORT=10000`).
 
-The working deadline assumes the month begins on 23 November 2026. The core release is targeted for 20 December, leaving three days for feedback and submission.
+Pinning `httpx2==2.17.1` resolves Starlette's `TestClient` `httpx` deprecation warning; one upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` remains unmasked, and Vite reports an expected lazy `MapLibre` chunk size advisory (`TrafficMap` chunk `299.62 kB` gzip). Neither indicates a functional failure.
 
-| Period | Planned work | Evidence for mentor review |
-| --- | --- | --- |
-| Week 1, 23–29 Nov | Confirm scope, initialize environment, acquire and clean data, implement baseline | Dataset card, data audit, baseline results and repository setup |
-| Week 2, 30 Nov–6 Dec | Train and compare model, save artifact, implement API, connect basic chart | Evaluation table, model metadata, API demonstration and forecast chart |
-| Week 3, 7–13 Dec | Implement 3D map, selection, historical replay and fallback | Integrated demo, screenshots, source labels and interaction checks |
-| Week 4, 14–20 Dec | Verify application, prepare deployment, finalize report and video | Test/build evidence, reproducible setup, release candidate and demonstration |
-| Buffer, 21–23 Dec | Address mentor feedback and submit | Final report, repository reference, demo video and known limitations |
+To reproduce all five artifacts, using the already downloaded dataset:
 
-Estimated effort is approximately 25–30 focused hours per week, plus up to 10 hours in the final buffer. This assumes the starter dataset is accessible and optional extensions do not displace the core work.
+```bash
+FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+/Users/aryannegi/.venvs/flowcast/bin/python -m ml.train
+```
 
-## Verification and completion criteria
+This writes `artifacts/traffic_volume_{1,3,6,12,24}h.joblib` and `reports/model_metrics*.json`. Current combined artifact size is approximately 28.3 MiB. Reported inference timings are one warm batch over each test set (about 11.6–14.5 ms on this machine), not an HTTP latency or load-test guarantee.
 
-1. A fresh environment can follow documented steps to obtain data, train the baseline, and run the API and frontend.
-2. Evaluation includes chronological splits, baseline comparisons, MAE/RMSE and error analysis without future-data leakage.
-3. The API rejects unsupported requests and handles missing models or data explicitly.
-4. The dashboard displays actual source coverage, historical mode, units and timestamps; selections update the correct chart.
-5. 3D interaction, keyboard access, loading/error states and the 2D/table fallback are checked on a documented reference device.
-6. Source attribution, model limitations, screenshots and a short demonstration video accompany the submission.
-7. The final report identifies implemented, partial and deferred capabilities separately.
+See [the testing guide](docs/TESTING.md) for which checks use real artifacts, which mock provider transport, and how test storage is isolated.
 
-GitHub commits will capture meaningful completed changes. The desired 20+ daily commits is a stretch preference, not an assessment metric; progress will be demonstrated through working functionality, reviewable changes and verification evidence.
+## Run the local demo
 
-## Risks and mitigation
+From the repository root, use the already installed environment. This local-only command disables `.env`, uses a separate SQLite demo database, and disables external Copilot calls:
 
-| Risk | Mitigation and decision |
-| --- | --- |
-| Four predictive outputs exceed available data/time | Request mentor agreement on the core scope by 26 Nov; if all four are mandatory, reassess data access and feasibility immediately |
-| Volume confused with congestion | Treat speed-based congestion as a separate task with appropriate labels |
-| Attractive 3D interface delays the model | Complete baseline/API integration before elaborate map effects; omit custom 3D assets |
-| Misleading evaluation | Use chronological splits and issue-time features; publish baseline and test results |
-| Deployment or connectivity failure | Keep a reproducible local demonstration and recorded demo available |
-| Commercial expectations distract from submission | Defer billing, sales commitments and paid data integrations until after mentor-reviewed delivery |
+```bash
+FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= GEMINI_API_KEY= \
+FLOWCAST_AUTH_DB=/tmp/flowcast-mentor-demo.sqlite3 FLOWCAST_LOG_SCENARIOS=true \
+FLOWCAST_COOKIE_SECURE=false FLOWCAST_COOKIE_SAMESITE=strict \
+FLOWCAST_ALLOW_ORIGINS=http://localhost:5173 \
+/Users/aryannegi/.venvs/flowcast/bin/python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
 
-## Mentor feedback requested
+In another terminal:
 
-- Is the proposed core scope acceptable for this internship, or must all four predictive capabilities be implemented within the month?
-- Is a public historical US dataset acceptable, or is an Indian city/local dataset mandatory?
-- Are there prescribed report templates, required algorithms, hosting requirements or assessment criteria?
-- Can reviews be held at the end of each week, with final feedback on 20 December?
+```bash
+cd /Users/aryannegi/Desktop/flowcast/frontend
+VITE_API_URL=http://localhost:8000 npm run dev -- --host localhost --port 5173 --strictPort
+```
 
-## Expected submission
+Open http://localhost:5173 and choose **Explore demo workspace**; API documentation is at http://localhost:8000/docs. Use the same hostname consistently for cookies. If those ports already serve an older demo, stop that specific terminal process before starting the new version. Other machines can replace the absolute Python path with their activated environment's `python`. No dependency reinstall or retraining is needed for this prepared workspace.
 
-The planned submission consists of the source repository, reproducible setup instructions, data and model documentation, evaluation results, backend API, interactive 3D dashboard, final project report, and a short demonstration video. Deployment status and any unimplemented original requirements will be stated explicitly.
+Five-minute mentor walkthrough:
 
-The immediate next steps are mentor scope review, detailed error analysis, target-device checks and a hosting decision. Local account creation, cookie-backed sign-in and sign-out work, while email verification, password recovery and production deployment remain pending. The core forecasts remain accessible through an explicitly labeled public demo.
+1. Open Overview. State geography, historical period, units and simulated vehicle behavior.
+2. Change to +3h or +24h, select an earlier replay timestamp, and compare the forecast with its recorded target observation. Show issued time, target time and model version.
+3. Switch 80/90/95% prediction intervals and open SHAP. Explain that sensitivity is a different analysis and neither establishes causation.
+4. Open Model lab, show validation-selected candidates and held-out metrics, then change rainfall in the scenario tool. Read baseline, simulated estimate and difference. Sign in locally to save and rename a scenario if desired.
+5. Show observed anomaly timestamps, forecast-based alerts and the monitoring window. Open Copilot: without a key it clearly reports unavailable while the dashboard continues working. Explain that automated tests verify tool grounding, but a real provider response is still unverified.
+
+## Progress and remaining work
+
+**P0: complete locally** for evaluation, canonical replay/explanations and grounded Copilot logic. **P1: complete locally** for calibrated intervals, observed anomaly alerts, as-of monitoring and context-preserving weather scenarios. **P2: local tests, normal workflow, reproduction documentation and report complete**; live-provider validation is outstanding.
+
+This is ready for a mentor review of the historical volume-forecasting core. It is not proof that every item of the original four-output brief or a production deployment is complete. A percentage would hide that scope distinction.
+
+Known limits and unverified work:
+
+- Live Gemini network/provider execution was not tested. Backend provider transport and browser responses were mocked; missing-key and failed/mismatched-tool fallbacks were exercised. The model selects read-only tools; the server renders facts from their results, rather than displaying unrestricted model prose.
+- PostgreSQL migrations, `DatabaseBackend.probe()`, cross-account isolation, `/health/ready`, and DB-backed multi-worker rate limiting were verified against local Docker `postgres:17-alpine` and multi-process SQLite; hosted Supabase/Render deployment and live load tests remain for the release step.
+- Replay exposes the retained last 72 eligible test rows per horizon, not arbitrary dates from the full dataset. Observed errors are retrospective; the monitoring window delays error calculation until the matching target observation exists.
+- Source times are naive local wall-clock values. Daylight-saving ambiguity is not resolved to UTC. An hourly observation is assumed available at its timestamp; real feed latency would require an additional availability delay.
+- Training-range weather warnings identify unsupported values, including zero-variance snow; what-if deltas are model estimates, not causal effects.
+- Map tiles need network access. The lazy-loaded MapLibre chunk (~300 kB gzip) and upstream Starlette `BlockingPortal` warning remain minor maintenance items. No full performance, penetration or cross-browser certification is claimed.
+- New external holdouts, other corridors, live feeds, speed/congestion, journey time and accident risk remain outside the validated model scope.
+
+Remaining release actions require owner credentials/approvals (`GEMINI_API_KEY`, managed PostgreSQL/Render/Vercel secrets, PR review/merge authorization). See [manual tasks](docs/MANUAL_TASKS.md).

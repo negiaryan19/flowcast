@@ -11,9 +11,7 @@ import hmac
 import os
 import re
 import secrets
-import threading
 import time
-from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
@@ -31,15 +29,40 @@ from api.db import (
     StorageUnavailableError,
     load_local_env,
 )
+from api.rate_limit import AttemptLimiter
 
 load_local_env()
 
 COOKIE_NAME = "flowcast_session"
 SESSION_SECONDS = 7 * 24 * 60 * 60
 SCRYPT_N = 2**14
+MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
-class RedactedValidationRoute(APIRoute):
+class OriginProtectedRoute(APIRoute):
+    """Enforce Origin validation before reading or validating request payloads."""
+
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        handler = super().get_route_handler()
+        if not (self.methods & MUTATING_METHODS):
+            return handler
+
+        async def handle(request: Request) -> Response:
+            if request.method in MUTATING_METHODS:
+                try:
+                    check_origin(request)
+                except HTTPException as exc:
+                    return JSONResponse(
+                        status_code=exc.status_code,
+                        content={"detail": exc.detail},
+                        headers={"Cache-Control": "no-store"},
+                    )
+            return await handler(request)
+
+        return handle
+
+
+class RedactedValidationRoute(OriginProtectedRoute):
     """Keep credentials out of validation error responses and error logging."""
 
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
@@ -126,35 +149,6 @@ def session_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-class AttemptLimiter:
-    """Bounded, process-local throttling for this local account service."""
-
-    def __init__(self, limit: int = 10, window: int = 300, max_clients: int = 4096) -> None:
-        self.limit = limit
-        self.window = window
-        self.max_clients = max_clients
-        self.attempts: OrderedDict[str, deque[float]] = OrderedDict()
-        self.lock = threading.Lock()
-
-    def check(self, client: str) -> None:
-        now = time.monotonic()
-        with self.lock:
-            entries = self.attempts.setdefault(client, deque())
-            while entries and entries[0] <= now - self.window:
-                entries.popleft()
-            self.attempts.move_to_end(client)
-            while len(self.attempts) > self.max_clients:
-                self.attempts.popitem(last=False)
-            if len(entries) >= self.limit:
-                retry_after = max(1, int(self.window - (now - entries[0])) + 1)
-                raise HTTPException(
-                    status_code=429,
-                    detail="Too many account attempts. Please try again in a few minutes.",
-                    headers={"Retry-After": str(retry_after)},
-                )
-            entries.append(now)
-
-
 class AccountStore:
     def __init__(self, path: Path | None = None, database_url: str | None = None) -> None:
         self.backend = DatabaseBackend(path=path, database_url=database_url)
@@ -229,7 +223,7 @@ class AccountStore:
 
 
 auth_store = AccountStore()
-attempt_limiter = AttemptLimiter()
+attempt_limiter = AttemptLimiter(backend=auth_store.backend)
 
 
 def check_origin(request: Request) -> None:

@@ -24,7 +24,7 @@ import {
   number,
   sourceTime,
 } from "./lib/format";
-import type { TrafficAlertResponse, User } from "./types";
+import type { ForecastIdentity, TrafficAlertResponse, User } from "./types";
 const TrafficMap = lazy(() =>
   import("./components/TrafficMap").then((m) => ({ default: m.TrafficMap })),
 );
@@ -254,50 +254,96 @@ function Workspace({
     [playing, setPlaying] = useState(false),
     [tableQuery, setTableQuery] = useState(""),
     [selectedHorizon, setSelectedHorizon] = useState(1),
+    [availableHorizons, setAvailableHorizons] = useState([1]),
     [intervalLevel, setIntervalLevel] = useState<"80" | "90" | "95">("90");
   const [alertsData, setAlertsData] = useState<TrafficAlertResponse | null>(
       null,
     ),
     [alertsOpen, setAlertsOpen] = useState(false),
+    [alertsError, setAlertsError] = useState(""),
     [volThreshold, setVolThreshold] = useState(5000),
     [widthThreshold, setWidthThreshold] = useState(1000);
   const [prefs, setPrefs] = useState<Preferences>(loadPreferences),
     [showDetails, setShowDetails] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null),
     toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dashboardRequest = useRef(0);
   const notify = (message: string) => {
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(""), 4000);
   };
   async function refresh(horizon = selectedHorizon) {
+    const requestId = ++dashboardRequest.current;
     setLoading(true);
+    setData(null);
+    setPlaying(false);
     setError("");
     try {
-      setData(await loadDashboard(horizon));
+      const result = await loadDashboard(horizon);
+      if (requestId === dashboardRequest.current) {
+        setData(result);
+        setAvailableHorizons(result.model.available_horizons ?? [1]);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to load forecasts.");
+      if (requestId === dashboardRequest.current)
+        setError(e instanceof Error ? e.message : "Unable to load forecasts.");
     } finally {
-      setLoading(false);
+      if (requestId === dashboardRequest.current) setLoading(false);
     }
   }
   useEffect(() => {
     void refresh(selectedHorizon);
     return () => {
+      ++dashboardRequest.current;
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, [selectedHorizon]);
-  async function refreshAlerts(horizon = selectedHorizon) {
+  const alertRequest = useRef(0);
+  const activeAlertContext = useRef<ForecastIdentity | null>(null);
+  async function refreshAlerts(
+    horizon = selectedHorizon,
+    targetTime = selectedTimestamp,
+    thresholds?: { volume: number; width: number },
+  ) {
+    const context = activeAlertContext.current;
+    if (
+      !context ||
+      context.horizon_hours !== horizon ||
+      context.target_time !== targetTime
+    )
+      return;
+    const requestId = ++alertRequest.current;
+    setAlertsData(null);
+    setAlertsError("");
     try {
-      const response = await loadTrafficAlerts(horizon);
-      setAlertsData(response);
-    } catch {
-      setAlertsData(null);
+      const response = await loadTrafficAlerts(horizon, thresholds, targetTime);
+      if (
+        requestId === alertRequest.current &&
+        activeAlertContext.current?.target_time === targetTime &&
+        activeAlertContext.current?.horizon_hours === horizon &&
+        response.context.target_time === targetTime &&
+        response.context.horizon_hours === horizon &&
+        response.context.issue_time === context.issue_time &&
+        response.context.model_version === context.model_version
+      )
+        setAlertsData(response);
+      else if (requestId === alertRequest.current)
+        setAlertsError(
+          "Alerts do not match the selected forecast. Please refresh.",
+        );
+    } catch (reason) {
+      if (requestId === alertRequest.current)
+        setAlertsError(
+          reason instanceof Error ? reason.message : "Alerts unavailable.",
+        );
     }
   }
-  useEffect(() => {
-    void refreshAlerts(selectedHorizon);
-  }, [selectedHorizon, user?.id]);
+  async function refreshActiveAlerts() {
+    const context = activeAlertContext.current;
+    if (context)
+      await refreshAlerts(context.horizon_hours, context.target_time);
+  }
   useEffect(() => {
     if (!user) {
       setVolThreshold(5000);
@@ -399,9 +445,17 @@ function Workspace({
   );
   const selectedTimestamp =
     current?.timestamp ?? data?.forecast.target_time ?? "";
-  const activeInterval = data?.forecast.prediction_intervals[intervalLevel];
-  const intervalQuantile =
-    data?.model.prediction_intervals?.[intervalLevel]?.quantile ?? 0;
+  activeAlertContext.current = current ?? data?.forecast ?? null;
+  useEffect(() => {
+    if (selectedTimestamp)
+      void refreshAlerts(selectedHorizon, selectedTimestamp);
+    return () => {
+      ++alertRequest.current;
+    };
+  }, [selectedHorizon, selectedTimestamp, user?.id]);
+  const activeInterval = (current ?? data?.forecast)?.prediction_intervals[
+    intervalLevel
+  ];
   return (
     <div className="workspace">
       <a className="skip-link" href="#main-content">
@@ -520,17 +574,29 @@ function Workspace({
                         className="text-button"
                         onClick={async () => {
                           if (!alertsData) return;
-                          await acknowledgeAlerts(
-                            alertsData.alerts.map((a) => a.id),
-                          );
-                          await refreshAlerts(selectedHorizon);
+                          try {
+                            await acknowledgeAlerts(
+                              alertsData.alerts.map((a) => a.id),
+                            );
+                            await refreshActiveAlerts();
+                          } catch {
+                            notify(
+                              "Could not save alert acknowledgments. Please retry.",
+                            );
+                          }
                         }}
                       >
                         Mark all read
                       </button>
                     )}
                   </div>
-                  {!alertsData?.alerts.length ? (
+                  {alertsError ? (
+                    <p role="alert">{alertsError}</p>
+                  ) : !alertsData ? (
+                    <p className="summary-note">
+                      Loading alerts for the selected forecast…
+                    </p>
+                  ) : !alertsData.alerts.length ? (
                     <p className="summary-note">
                       No active advisory alerts at current thresholds.
                     </p>
@@ -560,18 +626,27 @@ function Workspace({
                     onSubmit={async (e) => {
                       e.preventDefault();
                       if (user) {
-                        await saveAlertPreferences({
-                          volume_threshold: volThreshold,
-                          uncertainty_width_threshold: widthThreshold,
-                        });
-                        await refreshAlerts(selectedHorizon);
-                        notify("Alert thresholds saved.");
+                        try {
+                          await saveAlertPreferences({
+                            volume_threshold: volThreshold,
+                            uncertainty_width_threshold: widthThreshold,
+                          });
+                          await refreshActiveAlerts();
+                          notify("Alert thresholds saved.");
+                        } catch {
+                          notify(
+                            "Could not save alert thresholds. Please retry.",
+                          );
+                        }
                       } else {
-                        const res = await loadTrafficAlerts(selectedHorizon, {
-                          volume: volThreshold,
-                          width: widthThreshold,
-                        });
-                        setAlertsData(res);
+                        await refreshAlerts(
+                          selectedHorizon,
+                          selectedTimestamp,
+                          {
+                            volume: volThreshold,
+                            width: widthThreshold,
+                          },
+                        );
                       }
                     }}
                   >
@@ -654,7 +729,7 @@ function Workspace({
                   }
                   aria-label="Forecast horizon"
                 >
-                  {(data?.model.available_horizons ?? [1]).map((horizon) => (
+                  {availableHorizons.map((horizon) => (
                     <option key={horizon} value={horizon}>
                       +{horizon} hour{horizon === 1 ? "" : "s"}
                     </option>
@@ -899,7 +974,18 @@ function Workspace({
                             {data.forecast.horizon_hours === 1 ? "" : "s"}{" "}
                             forecast horizon
                             <br />
-                            <small>{sourceTime(selectedTimestamp, true)}</small>
+                            <small>
+                              Target: {sourceTime(selectedTimestamp, true)}
+                            </small>
+                            <br />
+                            <small>
+                              Issued:{" "}
+                              {sourceTime(
+                                (current ?? data.forecast).issue_time,
+                                true,
+                              )}{" "}
+                              · model {data.forecast.model_version}
+                            </small>
                           </span>
                         </div>
                         <button
@@ -910,7 +996,8 @@ function Workspace({
                           <Icon name="clock" size={16} />
                         </button>
                         <ForecastExplanation
-                          horizon={data.forecast.horizon_hours}
+                          key={`${selectedTimestamp}:${data.forecast.horizon_hours}:${data.forecast.model_version}`}
+                          context={current ?? data.forecast}
                         />
                         {showDetails && (
                           <div className="sensor-details">
@@ -955,7 +1042,6 @@ function Workspace({
                       points={points}
                       selected={index}
                       horizon={data.forecast.horizon_hours}
-                      intervalQuantile={intervalQuantile}
                       intervalLevel={intervalLevel}
                       onSelect={(i) => {
                         setIndex(i);
@@ -979,7 +1065,6 @@ function Workspace({
                       points={points}
                       selected={index}
                       horizon={data.forecast.horizon_hours}
-                      intervalQuantile={intervalQuantile}
                       intervalLevel={intervalLevel}
                       onSelect={setIndex}
                     />
@@ -1054,7 +1139,10 @@ function Workspace({
                     title="When the corridor moves"
                     subtitle="Observed traffic volume by weekday and source-local hour."
                   />
-                  <TrafficHeatmap horizon={selectedHorizon} />
+                  <TrafficHeatmap
+                    key={`${selectedTimestamp}:${selectedHorizon}`}
+                    context={current ?? data.forecast}
+                  />
                 </section>
               )}
               {view === "models" && (
@@ -1370,13 +1458,18 @@ function Workspace({
                       </div>
                       <div>
                         <ForecastExplanation
-                          horizon={data.forecast.horizon_hours}
+                          key={`${selectedTimestamp}:${data.forecast.horizon_hours}:${data.forecast.model_version}`}
+                          context={current ?? data.forecast}
                           expandedByDefault
                         />
                       </div>
                     </div>
                   </section>
-                  <WeatherScenario signedIn={Boolean(user)} />
+                  <WeatherScenario
+                    key={`${selectedTimestamp}:${selectedHorizon}`}
+                    signedIn={Boolean(user)}
+                    context={current ?? data.forecast}
+                  />
                   <div className="two-columns">
                     <section className="panel">
                       <PanelTitle
@@ -1436,11 +1529,17 @@ function Workspace({
               )}
               {view === "copilot" && (
                 <CopilotPanel
-                  horizon={selectedHorizon}
+                  key={`${selectedTimestamp}:${selectedHorizon}`}
+                  context={current ?? data.forecast}
                   signedIn={Boolean(user)}
                 />
               )}
-              {view === "health" && <SystemHealth horizon={selectedHorizon} />}
+              {view === "health" && (
+                <SystemHealth
+                  key={`${selectedTimestamp}:${selectedHorizon}`}
+                  context={current ?? data.forecast}
+                />
+              )}
               {view === "reports" && (
                 <>
                   <div className="report-grid">

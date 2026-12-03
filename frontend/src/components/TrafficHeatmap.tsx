@@ -7,6 +7,7 @@ import {
 } from "../api";
 import { downloadFile, number, sourceTime } from "../lib/format";
 import type {
+  ForecastIdentity,
   TrafficAnomaly,
   TrafficPatternPoint,
   TrafficPatternSummary,
@@ -14,7 +15,8 @@ import type {
 
 const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export function TrafficHeatmap({ horizon = 1 }: { horizon?: number }) {
+export function TrafficHeatmap({ context }: { context: ForecastIdentity }) {
+  const horizon = context.horizon_hours;
   const [points, setPoints] = useState<TrafficPatternPoint[]>([]);
   const [summary, setSummary] = useState<TrafficPatternSummary | null>(null);
   const [anomalies, setAnomalies] = useState<TrafficAnomaly[]>([]);
@@ -23,6 +25,7 @@ export function TrafficHeatmap({ horizon = 1 }: { horizon?: number }) {
   );
   const [error, setError] = useState("");
   const [anomalyError, setAnomalyError] = useState("");
+  const [anomalyLoading, setAnomalyLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -49,7 +52,9 @@ export function TrafficHeatmap({ horizon = 1 }: { horizon?: number }) {
   useEffect(() => {
     let active = true;
     setAnomalyError("");
-    loadTrafficAnomalies(horizon, 72)
+    setAnomalyLoading(true);
+    setAnomalies([]);
+    loadTrafficAnomalies(context, 72)
       .then((data) => active && setAnomalies(data))
       .catch(
         (reason) =>
@@ -59,11 +64,12 @@ export function TrafficHeatmap({ horizon = 1 }: { horizon?: number }) {
               ? reason.message
               : "Anomaly scores unavailable.",
           ),
-      );
+      )
+      .finally(() => active && setAnomalyLoading(false));
     return () => {
       active = false;
     };
-  }, [horizon]);
+  }, [horizon, context.target_time, context.model_version]);
 
   const maximum = useMemo(
     () => Math.max(...points.map((point) => point.mean_volume), 1),
@@ -200,21 +206,27 @@ export function TrafficHeatmap({ horizon = 1 }: { horizon?: number }) {
         <div className="scenario-heading">
           <div>
             <span className="caps">ISOLATION FOREST + Z-SCORE</span>
-            <h3>Detected traffic anomalies (+{horizon}h test window)</h3>
+            <h3>
+              Observed anomalies through {sourceTime(context.issue_time, true)}
+            </h3>
             <p>
               Highlights historical hours outside the training operating
               envelope; these are statistical signals, not confirmed accidents
               or closures.
             </p>
           </div>
-          <span className="pill subtle">{anomalies.length} flagged</span>
+          <span className="pill subtle">
+            {anomalyLoading ? "Loading…" : `${anomalies.length} flagged`}
+          </span>
         </div>
         {anomalyError ? (
           <p className="heatmap-message">{anomalyError}</p>
+        ) : anomalyLoading ? (
+          <p className="heatmap-message">Loading observed anomalies…</p>
         ) : !anomalies.length ? (
           <p className="heatmap-message">
-            No held-out historical anomalies exceeded thresholds in the latest
-            72-hour window.
+            No anomalies exceeded thresholds among the retained observations
+            through this selection (up to 72 eligible records).
           </p>
         ) : (
           <div className="table-scroll">
@@ -223,7 +235,6 @@ export function TrafficHeatmap({ horizon = 1 }: { horizon?: number }) {
                 <tr>
                   <th>Timestamp</th>
                   <th>Observed</th>
-                  <th>Predicted</th>
                   <th>Method</th>
                   <th>Score / Z</th>
                   <th>Severity</th>
@@ -235,7 +246,6 @@ export function TrafficHeatmap({ horizon = 1 }: { horizon?: number }) {
                   <tr key={item.timestamp}>
                     <td>{sourceTime(item.timestamp, true)}</td>
                     <td>{number(item.actual)}</td>
-                    <td>{number(item.predicted, 1)}</td>
                     <td>{item.method ?? "isolation_forest"}</td>
                     <td>
                       {item.normality_score.toFixed(3)}

@@ -4,20 +4,20 @@ FlowCast is an explainable AI traffic forecasting and interactive 3D decision-su
 
 ## Key Capabilities (V2)
 
-- **Multi-horizon forecasting & benchmarking**: Compares Persistence, Weekly Seasonal (`t - 168h`), Linear Regression, Ridge, bounded Random Forest, and HistGradientBoosting across chronological Train / Validation / Held-out Test splits (`MAE`, `RMSE`, `MSE`, `R²`, `WAPE`, training time, inference latency, and artifact size).
+- **Multi-horizon forecasting & benchmarking**: Compares Persistence, Weekly Seasonal (`target - 168h`), Linear Regression, Ridge, bounded Random Forest, and HistGradientBoosting across chronological Train / Model-selection Validation / Calibration / Held-out Test splits (`MAE`, `RMSE`, `MSE`, `R²`, `WAPE`, training time, inference latency, and artifact size).
 - **Uncertainty quantification**: Split-conformal `80%`, `90%`, and `95%` prediction intervals floored at `0 veh/h`, displayed numerically and visually in `TrafficChart`.
 - **Explainable AI (`SHAP` + sensitivity)**: Fast `shap.TreeExplainer` additive attributions with human-readable association summaries, baseline-vs-final decompositions, permutation importance, and single-feature sensitivity checks (`Explain this forecast`).
 - **Model diagnostics & system health**: Diurnal hourly error distributions, volume-regime and holiday slices, worst test cases, and `historical_replay` PSI / Z-shift drift monitoring.
 - **Traffic intelligence, anomalies & advisory alerts**: Weekday/hour observed heatmaps, Isolation Forest + trailing Z-score anomaly detection, and user-persisted advisory alert thresholds and acknowledgments.
 - **Counterfactual weather simulator**: Interactive sliders for temperature, rainfall, snowfall, and cloud cover with historical out-of-distribution warnings and authenticated scenario CRUD (`label`, `rename`, `duplicate`, `delete`, CSV export).
 - **Interactive 3D spatial view**: MapLibre GL corridor map with 2D/isometric 3D camera, simulated volume-driven vehicle motion (`reducedMotion`-aware), fullscreen toggle, and forecast replay.
-- **Grounded AI Copilot**: Read-only 9-tool Gemini REST API function-calling assistant (`GEMINI_API_KEY` server key required; fails cleanly with HTTP `503` when disabled).
+- **Grounded AI Copilot**: Read-only 11-tool Gemini REST API router with validated backend evidence and server-rendered factual answers (`GEMINI_API_KEY` server key required; fails cleanly with HTTP `503` when disabled).
 
 Congestion, travel-time, accident-risk, and live-city claims require additional matching datasets. See [the model card](MODEL_CARD.md), [mentor report](MENTOR_REVIEW_REPORT.md), and [roadmap](ROADMAP.md) for scope details.
 
 ## Local setup
 
-Requirements: Python 3.11+ and Node.js 22+.
+Requirements: Python 3.11+ and Node.js 22+. The current installed environment is already trained and verified; use [the local mentor demo commands](docs/MENTOR_DEMO_GUIDE.md) to run with isolated SQLite and external providers disabled. The setup below is for a fresh environment.
 
 ```bash
 python3 -m venv .venv
@@ -48,25 +48,25 @@ API docs are available at `http://localhost:8000/docs` and the UI at `http://loc
 
 ```bash
 ruff check api ml tests utils
-pytest
+FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= FLOWCAST_VERIFY_ARTIFACTS=true python -m pytest tests -ra
 cd frontend
 npm audit --audit-level=high
 npm run format:check
 npm run check
+npm run test:config
 npm run build
 npm run test:e2e
 ```
 
-See [docs/TESTING.md](docs/TESTING.md) for suite details.
+See [docs/TESTING.md](docs/TESTING.md) for suite details, PostgreSQL 17 integration test setup (`FLOWCAST_TEST_DATABASE_URL`), and clean-context Docker verification.
 
 ## Data source & Measured Results
 
 The project uses [Metro Interstate Traffic Volume](https://archive.ics.uci.edu/dataset/492/metro+interstate+traffic+volume) (John Hogue / UCI ML Repository, CC BY 4.0) covering 2012–2018 hourly I-94 westbound volume in Minneapolis–St Paul. It does not represent live traffic feeds.
 
-On the held-out April–September 2018 test split (reproducible via `python -m ml.train`):
+All five artifacts were retrained using strict target-availability purging and separate calibration. Random Forest won validation at each horizon. Held-out MAE is **135.71 / 172.52 / 189.48 / 205.66 / 204.59 vehicles/hour** for +1h/+3h/+6h/+12h/+24h. +1h RMSE is **208.65**, WAPE **4.04%**, and empirical 90% interval coverage **94.69%**. Coverage is not an accuracy score.
 
-- **+1h Champion (`HistGradientBoostingRegressor`)**: Test MAE **136.95 veh/h**, RMSE **206.83 veh/h**, R² **0.989**, WAPE **4.08%**, 90% interval coverage **94.36%** (weekly baseline MAE **297.79 veh/h**), artifact size **591.91 KB**.
-- **Multi-horizon Test MAE (`RandomForestRegressor`)**: **172.60** (`+3h`), **189.40** (`+6h`), **205.52** (`+12h`), and **204.58** (`+24h`) veh/h across ~5.4–6.0 MB compressed artifacts. See [MODEL_CARD.md](MODEL_CARD.md) for full benchmarks.
+See [MODEL_CARD.md](MODEL_CARD.md) for all metrics, baselines, target-timestamp diagnostics, and subgroup interval coverage, [the evaluation snapshot](docs/evaluation-2026-12-02.json) for exact split/count/version evidence, and [the mentor report](MENTOR_REVIEW_REPORT.md) for **158 backend checks** (`150` unit/API + `5` artifact + `3` PostgreSQL 17), **19 Playwright browser tests**, and passing lint/typecheck/build/clean-Docker smoke verification. Real Gemini network execution and live hosted Render/Supabase deployment remain unverified without cloud/provider credentials.
 
 ## Project documents
 

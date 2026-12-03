@@ -1,91 +1,74 @@
-# FlowCast V2 API Reference
+# FlowCast API reference
 
-All routes are served by FastAPI (`api/main.py` and `api/auth.py`). Mutating endpoints enforce origin validation (`check_origin`) and `HttpOnly` cookie session handling where authenticated state is stored.
+Implemented in `api/main.py` and `api/auth.py`. All timestamps below are dataset source-local wall-clock strings unless stated otherwise. Supported horizons are **1, 3, 6, 12, 24** hours. Mutations use the existing origin policy; persistent account resources require the session cookie.
 
-## Health & Model Metadata
+## Canonical forecast identity
 
-### `GET /health`
-Returns service readiness (`status`), loaded model status, configured database backend (`sqlite` or `postgres`), and service version (`0.4.0`).
+Forecast-dependent data carries `issue_time`, `target_time`, `horizon_hours`, and `model_version`, either at the top level or under `context`. The target equals issue + horizon hours. An exact selected target must exist in the artifact's retained replay rows; it never silently falls back to latest.
 
-### `GET /api/v1/model?horizon=1`
-Returns horizon-specific model metadata (`1`, `3`, `6`, `12`, `24`), including:
-- `model_version`, `model_name`, `available_horizons`, `supported_horizons`
-- `evaluation.validation` & `evaluation.test` (MAE, RMSE, MSE, R², WAPE, training duration, inference latency, artifact size KB)
-- `prediction_intervals` (`"80"`, `"90"`, `"95"` calibration quantiles, empirical test coverage, mean widths)
-- `error_analysis` & `diagnostics` (residual summary, diurnal hourly error, weekday error, volume-regime/holiday errors, worst test cases)
-- `global_feature_importance`, `data_quality`, `monitoring`, and `traffic_pattern_summary`
+For a selected row use `?horizon=3&target_time=2018-09-30T23%3A00%3A00` (only if that row exists for the horizon). Copy the exact ISO timestamp from history, including its `T` separator. Omitting target time selects the latest available historical forecast. Unsupported horizons/invalid inputs return 422; missing selection 404; unavailable model/identity or explanation conflicts return 409 or 503 as appropriate.
 
-### `GET /api/v1/system/monitoring?horizon=1`
-Returns operational telemetry and historical replay drift report (`monitoring_mode = "historical_replay"`, feature PSI & Z-shift, prediction drift, validation-to-test error drift, artifact size, database backend, Copilot configuration state).
+## Health, metadata and monitoring
 
-## Forecasting & Explainability
+- `GET /health`: service version 0.3.0, model readiness and configured database backend. HTTP 200 can contain `status=degraded`; this is not a live database connectivity probe.
+- `GET /api/v1/model?horizon=1`: source/units, model version/name, supported/available horizons, evaluation metrics for all candidates, split periods/counts, interval calibration/test coverage/width, diagnostics, global importance, data quality and artifact size.
+- `GET /api/v1/system/monitoring?horizon=1&target_time=...`: selected identity and `replay_window` (`as_of`, start/end, issued/sample/pending counts, minimum samples, status, MAE/RMSE/WAPE). Observed errors include only targets available by issue time. Full training-versus-test drift is separately labeled retrospective, not an as-of estimate. Configured storage/provider state is not proof of network connectivity.
 
-### `GET /api/v1/forecast/latest?horizon=1`
-Returns the latest issue-time prediction (`predicted_volume`), `target_time`, `horizon_hours`, non-negative `prediction_intervals` (`80`, `90`, `95`), weather context, and `location` metadata.
+## Forecast and explanation
 
-### `GET /api/v1/history?limit=48&horizon=1`
-Returns between `1` and `72` recent chronological test observations (`timestamp`, `actual`, `predicted`).
+- `GET /api/v1/forecast/latest?horizon=1&target_time=...`: selected forecast, actual/error when retained, all three prediction intervals, units/location and identity.
+- `GET /api/v1/history?limit=48&horizon=1`: 1–72 retained eligible test rows. Each contains `timestamp` (target alias), actual, predicted, absolute error, full identity and its own prediction intervals. Gaps mean these are not necessarily consecutive hours.
+- `GET /api/v1/forecast/explain?horizon=1&target_time=...`: single-feature reference sensitivity and global permutation importance; explicitly distinct from SHAP.
+- `GET /api/v1/forecast/explain/shap?horizon=1&target_time=...`: expected output, selected prediction and all feature contributions from the same model/row; includes a non-negative floor contribution when needed. Baseline/unsupported explanations return 409. No target/model substitution is allowed.
 
-### `GET /api/v1/forecast/explain?horizon=1`
-Returns single-feature counterfactual sensitivity impacts (`prediction_difference`) relative to reference covariates alongside global permutation importance (`mae_increase`).
+## Traffic intelligence and alerts
 
-### `GET /api/v1/forecast/explain/shap?horizon=1`
-Returns additive `shap.TreeExplainer` attributions (`base_value`, `predicted_volume`, `contributions[]` with `feature`, `value`, `shap_value`) and a human-readable association `summary`.
+- `GET /api/v1/intelligence/hourly-pattern`: observed weekday/hour cells (`weekday`, `hour`, `mean_volume`, `observations`).
+- `GET /api/v1/intelligence/summary`: observed count, mean/median/p90 volume, peak/quietest hours and means, weekday/weekend and holiday means. These are full-source retrospective statistics.
+- `GET /api/v1/intelligence/anomalies?limit=24&horizon=1&target_time=...`: flagged observations from recent eligible rows through selected issue time, with observed timestamp/volume, `normality_score`, optional `z_score`, method, severity and signals. Missing detector data returns 409.
+- `GET /api/v1/intelligence/alerts?horizon=1&target_time=...`: selected-context volume and 95% interval-width alerts plus issue-time observed anomalies. Each includes `value_kind` (`forecast` or `observed`), context, timestamp, read state and advisory disclaimer. Optional `volume_threshold` and `uncertainty_width_threshold` query values override user preferences. Thresholds must be finite and non-negative/positive respectively.
+- `GET /api/v1/intelligence/alerts/preferences`, `PUT` at the same path: signed-in user's volume/width preferences.
+- `POST /api/v1/intelligence/alerts/acknowledge`: user-scoped acknowledgment of supplied `alert_ids`.
 
-## Traffic Intelligence & Alerts
+## Weather scenarios
 
-### `GET /api/v1/intelligence/hourly-pattern`
-Returns 168 weekday × hour cells observed from historical traffic (`weekday`, `hour`, `average_volume`, `observations`).
+`POST /api/v1/scenarios/weather` accepts `horizon`, `target_time`, optional `issue_time`/`model_version` for identity validation, optional name, and only these overrides:
 
-### `GET /api/v1/intelligence/summary`
-Returns corridor aggregate statistics (`overall_mean`, `overall_median`, `peak_hour`, `peak_hour_volume`, `quiet_hour`, `quiet_hour_volume`, `weekday_mean`, `weekend_mean`, `holiday_mean`, `non_holiday_mean`).
+| Field | Units | Accepted range |
+| --- | --- | --- |
+| temp | Kelvin | 180–330 |
+| rain_1h | mm/hour | 0–300 |
+| snow_1h | mm/hour | 0–100 |
+| clouds_all | percent | 0–100 |
 
-### `GET /api/v1/intelligence/anomalies?limit=24&horizon=1`
-Returns flagged unusual held-out observations with Isolation Forest `normality_score`, statistical trailing `z_score`, `method`, `severity`, and driving feature signals.
+Rejects extra/non-finite fields. Baseline and simulated prediction use the same model/context with unchanged traffic/calendar. Returns context, baseline/scenario/difference in vehicles/hour, overrides, warnings, disclaimer and `saved`. Accepted numeric bounds are not training support: the response separately warns about measured-range extrapolation or invariant features. A baseline model may be unaffected by weather.
 
-### `GET /api/v1/intelligence/alerts?horizon=1&volume_threshold=&uncertainty_width_threshold=`
-Evaluates forecast volume and `95%` conformal interval width thresholds, attaching per-user acknowledgment state (`read`) when authenticated.
+Authenticated saving requires configured scenario storage. `saved=false` with warnings reports unavailable/disabled persistence; the prediction can still be shown.
 
-### `GET /api/v1/intelligence/alerts/preferences`
-Reads authenticated user's persisted `volume_threshold`, `uncertainty_width_threshold`, and `dismissed_ids`.
+- `GET /api/v1/scenarios/recent?limit=10` (1–50): signed-in user's scenarios and original context; 401 without session.
+- `PATCH /api/v1/scenarios/{id}`: rename an owned scenario.
+- `DELETE /api/v1/scenarios/{id}`: delete an owned scenario.
 
-### `PUT /api/v1/intelligence/alerts/preferences`
-Updates authenticated user's alert threshold preferences (requires session cookie and valid origin).
+Another user's ID is not readable, renameable or deletable. Legacy rows without recorded context return an empty context; the UI labels this and disables context-bound duplication.
 
-### `POST /api/v1/intelligence/alerts/acknowledge`
-Marks supplied `alert_ids` as read in `alert_preferences` for the authenticated user.
+## Grounded Copilot
 
-## Weather Counterfactual Scenarios
+- `GET /api/v1/copilot/status`: whether a server key is configured, provider, tool names and detail. Does not contact Gemini.
+- `GET /api/v1/copilot/history`: signed-in user's persisted messages; 401 without session.
+- `DELETE /api/v1/copilot/history`: clears only the signed-in user's history.
+- `POST /api/v1/copilot/chat`: question, horizon, target time and optional issue/model identity. Response includes answer, tools used, evidence and context.
 
-### `POST /api/v1/scenarios/weather`
-Evaluates bounded counterfactual issue-time weather overrides (`temp` Kelvin, `rain_1h` mm, `snow_1h` mm, `clouds_all` %, optional `name`), returning `baseline_prediction`, `scenario_prediction`, `difference`, and out-of-distribution `warnings`. When authenticated, persists to `scenario_logs`.
+Eleven read-only tools: forecast, historical traffic, observed statistics, model comparison, sensitivity explanation, anomalies, period comparison, weather simulation, model health, saved scenarios and alerts. Tools inherit the server-selected context; the provider cannot specify a user ID. Saved scenarios retain their own original context.
 
-### `GET /api/v1/scenarios/recent?limit=10`
-Lists the authenticated user's saved scenarios (`1 <= limit <= 50`). Requires sign-in.
+The first provider round requires function calling; every accepted data answer requires successful backend evidence with matching context. Typed arguments are bounded, missing evidence/tool failures/context conflicts cannot become plausible success messages, and the server renders factual text from tool results rather than displaying unrestricted provider prose. Maximum four rounds/eight tool calls per answer; local per-client throttling is 12 chat requests/minute (not a distributed limiter).
 
-### `PATCH /api/v1/scenarios/{scenario_id}`
-Renames one scenario owned by the signed-in user.
+Missing key or unavailable provider/evidence returns 503. Stale client issue/model identity returns 409. Rate limiting returns 429. Dashboard forecasting does not depend on Copilot. Real provider execution is unverified; tests mock transport.
 
-### `DELETE /api/v1/scenarios/{scenario_id}`
-Deletes one scenario owned by the signed-in user.
+## Authentication
 
-## Grounded AI Copilot
+- `POST /api/v1/auth/register` (201): local user, scrypt password hashing, HttpOnly session cookie.
+- `POST /api/v1/auth/login`: verifies credentials with throttling and issues session.
+- `GET /api/v1/auth/me`: `{user: ...}` or `{user: null}`.
+- `POST /api/v1/auth/logout`: removes session and clears cookie.
 
-### `GET /api/v1/copilot/status`
-Reports whether server-side `GEMINI_API_KEY` is configured (`configured`, `provider`, `tools[]`, `detail`).
-
-### `GET /api/v1/copilot/history`
-Lists persisted Copilot messages for the authenticated user (`[]` when unauthenticated).
-
-### `DELETE /api/v1/copilot/history`
-Clears the signed-in user's Copilot conversation history.
-
-### `POST /api/v1/copilot/chat`
-Executes a multi-turn Gemini REST API function-calling loop restricted to FlowCast's 9 read-only tools (`get_traffic_forecast`, `get_historical_traffic`, `get_traffic_statistics`, `compare_models`, `explain_prediction`, `get_anomalies`, `compare_traffic_periods`, `simulate_weather_scenario`, `get_model_health`). Returns HTTP `503` honestly if `GEMINI_API_KEY` is unconfigured.
-
-## Authentication (`/api/v1/auth`)
-
-- `POST /register` (`201`): Creates user (`scrypt` hashed password) and sets `HttpOnly` session cookie.
-- `POST /login`: Verifies password (with brute-force throttling) and issues new session cookie.
-- `GET /me`: Returns active authenticated user or `null`.
-- `POST /logout`: Deletes active session and clears cookie.
+SQLite local persistence and ownership are verified. Production PostgreSQL connectivity/migrations, account recovery and deployment remain separately unverified.

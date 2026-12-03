@@ -40,9 +40,13 @@ test.describe("FlowCast V2 End-to-End Platform Verification", () => {
 
     // Confidence level switcher on Overview forecast card
     await page.getByRole("button", { name: "80%" }).click();
-    await expect(page.getByText("80% prediction interval")).toBeVisible();
+    await expect(
+      page.getByText("80% prediction interval", { exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "95%" }).click();
-    await expect(page.getByText("95% prediction interval")).toBeVisible();
+    await expect(
+      page.getByText("95% prediction interval", { exact: true }),
+    ).toBeVisible();
 
     // Explain this forecast (SHAP waterfall & sensitivity toggle)
     await page.getByRole("button", { name: "Explain this forecast" }).click();
@@ -74,7 +78,7 @@ test.describe("FlowCast V2 End-to-End Platform Verification", () => {
     await expect(page.getByText("Sun")).toBeVisible();
     await page.getByRole("button", { name: "All days" }).click();
     await expect(
-      page.getByRole("heading", { name: /Detected traffic anomalies/i }),
+      page.getByRole("heading", { name: /Observed anomalies through/i }),
     ).toBeVisible();
 
     // Model lab: leaderboard, residual diagnostics, global importance, scenario warnings

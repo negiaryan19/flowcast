@@ -1,6 +1,6 @@
 # FlowCast research and build roadmap
 
-Updated 24 November 2026 for a one-month Intermo internship delivery. Working deadline: 23 December 2026, one calendar month from the 23 November start. Target a complete core demo by 20 December and reserve 21–23 December for mentor feedback and submission. This replaces the earlier February delivery plan; the screenshot's February date is no longer the planning target.
+Updated 3 December 2026 for a one-month Intermo internship delivery. Working deadline: 23 December 2026, one calendar month from the 23 November start. Target a complete core demo by 20 December and reserve 21–23 December for mentor feedback and submission. This replaces the earlier February delivery plan; the screenshot's February date is no longer the planning target.
 
 Planning assumption: one developer working roughly 25–30 focused hours per week. The committed scope proposed for mentor review is an evaluated traffic-volume forecast, FastAPI service, and interactive 3D dashboard using historical data. Congestion and travel time are conditional extensions; calibrated accident-risk prediction is outside the proposed one-month commitment unless suitable matched data and additional capacity are secured. These scope changes require mentor agreement because the original brief includes all four capabilities.
 
@@ -8,19 +8,23 @@ See [the mentor review report](MENTOR_REVIEW_REPORT.md) for a shareable project 
 
 ## Current project status
 
-The project started with two commits on `main`. Development is now active on `codex/one-month-build`. The configured remote is `https://github.com/negiaryan19/flowcast.git`. The branch is pushed in [draft PR #6](https://github.com/negiaryan19/flowcast/pull/6). [Backend and frontend CI passed](https://github.com/negiaryan19/flowcast/actions/runs/45321336232) for commit `cd3f0b0`; deployment remains pending.
+Readiness work continued on `codex/readiness-2026-12-03` synced with `origin/main` (`6145a16`), excluding `reports/axontra-2026-12-01/`. No PR merge into `main`, force-push, or live cloud deployment was performed.
 
-| Component | Evidence | Status |
+| Milestone | Verified evidence | Status |
 | --- | --- | --- |
-| README and setup | Python and frontend setup documented with pinned dependencies | Implemented locally |
-| Data pipeline | UCI download, source metadata, hourly cleaning and chronological features | Implemented and tested |
-| Forecasting | Persistence, weekly seasonal baseline and gradient boosting comparison | Implemented; gradient boosting selected |
-| Backend | FastAPI health, metadata, latest forecast and replay endpoints | Implemented and tested |
-| Dashboard | Seven-view workspace, local login, 3D/2D map, replay, chart and exports | Implemented and browser reviewed |
-| Verification | 30 Python tests, lint, TypeScript check, production build and dependency audit | Passing locally |
-| CI and deployment | GitHub Actions workflow prepared; hosted environment not selected | CI passing, deployment pending |
+| P0: trustworthy evaluation | Five verified 0.5.0 artifacts; issue/target alignment; strict target purging; separate validation/calibration/test | Complete |
+| P0: replay and explainability | Canonical model/time/horizon identity; exact-row SHAP; delayed-response regression tests | Complete |
+| P0: security & Docker parity | Pre-body `Origin` validation across all 10 mutating routes; clean-context `Dockerfile` + `${PORT:-8000}` + `render.yaml` | Complete |
+| P0: grounded Copilot | Successful tools required; bounded server arguments; context and ownership validation; evidence-rendered facts | Local logic verified; live Gemini unverified |
+| P1: prediction intervals & diagnostics | Independent calibration + subgroup coverage audit; target-timestamp hourly/weekday/segment error slicing | Complete |
+| P1: anomalies, alerts, Postgres & throttling | Training-only detector reference; observed vs forecast labels; Docker Postgres 17 migrations/isolation/probe; multi-worker throttling | Complete |
+| P1: weather scenarios | Fixed context/weather-only changes; measured range warnings; owner-scoped saved context | Complete |
+| P2: verification and mentor demo | 158 backend tests (`150` unit + `5` artifact + `3` Postgres 17), 1 frontend config test, 19 Playwright tests, `npm audit`, Ruff/format/typecheck/build, clean Docker smoke test | Passing on branch |
+| Original brief / live deploy | Live data, congestion, travel time, accident risk, live Gemini call, hosted Render/Vercel deploy | Outside verified core / requires owner credentials |
 
-The core historical demonstration is now runnable. On the held-out test period, gradient boosting achieved MAE 136.95 and RMSE 206.83 vehicles/hour; the weekly baseline MAE was 297.79. The dashboard presents the result as a historical one-corridor demonstration. Congestion, travel time, accident risk, live data and deployment remain outside the completed scope.
+Random Forest is the validation-selected champion for +1h, +3h, +6h, +12h and +24h. Held-out MAE is respectively **135.71, 172.52, 189.48, 205.66 and 204.59 vehicles/hour**. See [the current model card](MODEL_CARD.md) and [evaluation snapshot](docs/evaluation-2026-12-02.json) for sample counts, exact boundaries, baseline comparisons and interval coverage.
+
+The local historical volume core is ready for mentor review. Do not infer completion of the entire original four-output brief, production readiness, or fresh GitHub CI from these local checks.
 
 ## Research findings and product scope
 
@@ -28,7 +32,7 @@ The brief asks for volume, congestion, travel time, and accident risk. These req
 
 | Capability | Proposed evidence | First deliverable | Limit |
 | --- | --- | --- | --- |
-| Volume forecast | UCI Metro Interstate hourly traffic | Forecast 1, 3, and 6 hours ahead | One historical corridor; no claim of citywide or Indian-road accuracy |
+| Volume forecast | UCI Metro Interstate hourly traffic | Forecast 1, 3, 6, 12, and 24 hours ahead | One historical corridor; no claim of citywide or Indian-road accuracy |
 | Congestion forecast | Road-level speed and free-flow reference | Speed forecast and defined congestion categories | High volume alone does not establish congestion |
 | Travel time | Segment lengths, speeds, and preferably observed journeys | Route estimate with error measured in minutes | Speed-derived estimates must be labeled estimates until validated against trips |
 | Accident risk | Matched collision, road, weather, and exposure data | Separate exploratory safety analysis | Collision-only records cannot establish calibrated future collision probability |
@@ -63,7 +67,7 @@ Build a traffic operations dashboard with a map as the main workspace. Proposed 
 
 [MapLibre's 3D example](https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/) demonstrates building extrusion. [deck.gl TripsLayer](https://deck.gl/docs/api-reference/geo-layers/trips-layer) supports timestamped path animation. These make a suitable foundation; use Three.js only if a specific custom 3D feature requires it.
 
-Implemented visual design: ivory workspace, charcoal navigation, lime selection, an illustrated isometric login scene and a dark geographical map. Road colors are basemap styling, not measured congestion. Local accounts, public demo mode, seven workspace views, replay, chart selection, CSV/JSON exports and printable summary are implemented. Forecast intervals, multiple datasets and live feeds remain planned.
+Implemented visual design: ivory workspace, charcoal navigation, lime selection, an illustrated isometric login scene and a dark geographical map. Road colors are basemap styling, not measured congestion. Local accounts, public demo mode, ten workspace views, replay, selected-row prediction intervals, chart selection, CSV/JSON exports and printable summary are implemented. Multiple datasets and live feeds remain extensions.
 
 | Area | Behavior |
 | --- | --- |
@@ -102,12 +106,12 @@ The API and React frontend are now implemented in `api/` and `frontend/`. Accoun
 
 1. Define one record per sensor and timestamp. Audit duplicate timestamps, repeated weather rows, missing periods, impossible units, and suspicious zeros before splitting.
 2. Resolve source timezone and daylight-saving ambiguity explicitly; preserve original timestamps. Display local times while keeping a consistent internal representation.
-3. Use chronological train/validation/test partitions with rolling validation. Fit preprocessing only on training data. Keep a final future-period test untouched until model selection ends.
+3. Use chronological training/model-selection validation/calibration/test partitions. Purge each earlier target unless it precedes the next partition's first issue time. Fit preprocessing only on training data; select models before reporting test metrics. Rolling backtesting is future validation work.
 4. Start with persistence and same-hour-last-week baselines. Train gradient boosting next; compare random forest if useful. Try an LSTM or graph model only after the simpler approach is measured and there is time.
 5. Build lagged volume/speed, shifted rolling statistics, hour, weekday, holiday, and available weather features. At each horizon, use only information available at issue time. Never use actual intervening future traffic for a multi-step forecast.
 6. Report MAE and RMSE by horizon, peak/off-peak, and weather conditions. Avoid using MAPE alone because zero or small volumes distort it.
-7. Proposed model gate: at least 10% lower validation MAE than the stronger baseline, with acceptable peak-hour performance. Version 0.2.0 exceeds this target on the current validation split; retain the baseline comparison and publish results for each future dataset or horizon.
-8. Calibrate forecast intervals on held-out validation data and report observed coverage and width on the test period. Never invent a confidence percentage for the interface.
+7. Proposed model gate: at least 10% lower validation MAE than the stronger baseline, with acceptable peak-hour performance. The current validation-selected models beat both baselines; retain these comparisons for each dataset and horizon. Do not choose a new champion using test performance.
+8. Calibrate prediction intervals on an independent calibration partition and report observed coverage and width on the test period. Never invent a confidence percentage for the interface.
 
 For congestion, document a speed/free-flow rule and validate speed error plus category performance. For travel time, sum segment length divided by speed with consistent units and safeguards for near-zero speeds; validate against observed trips when available. For risk, specify the prediction unit and exposure first, then use temporal/spatial holdouts, PR-AUC, calibration, and recall at an acceptable false-alert rate. A severity classifier trained only on crashes predicts severity conditional on a crash, not crash likelihood.
 
@@ -129,16 +133,16 @@ Data decision gate on 26 November: confirm whether the mentor accepts volume for
 
 Extension gate on 13 December: attempt congestion or travel-time estimation only if the core model, API, and 3D interaction already work, and suitable data is available. Limit extension work to four hours initially. Otherwise devote all remaining time to reliability and the report. Accident-risk prediction remains a documented research extension, not an invented output.
 
-Build a one-hour volume forecast first. Add three- and six-hour horizons only after the first horizon works and passes evaluation. Keep one dataset and geography in the core demo. Custom 3D models, animated vehicles, neural networks, additional cities, payments, and live-feed integration are optional post-submission work. Preserve core 3D navigation, reproducible inference, honest evaluation, and the submission buffer.
+All five volume horizons, historical replay, simulated vehicles and the integrated dashboard are now implemented. The date table above remains the original planning schedule; use the verified milestone table for current status. Preserve the submission buffer for mentor feedback, fresh-environment reproduction and presentation work.
 
 ## Next implementation priorities
 
-1. Review the corrected version 0.2.0 model and data policies with the mentor.
-2. Add peak/off-peak and weather-group error analysis; assess forecast intervals before displaying them.
-3. Verify clean setup and desktop/mobile interaction on the submission device.
-4. Choose hosting, configure same-origin HTTPS, secure cookies, persistent storage and production account recovery.
-5. Secure suitable speed/journey data before attempting congestion or travel-time outputs.
-6. Record the demonstration and finalize the submission report by 20 December.
+1. Obtain mentor acceptance of the historical US traffic-volume scope and current 0.5.0 evaluation.
+2. If requested and credentials are approved, verify a live Gemini response against its returned backend evidence; no paid services are enabled by this task.
+3. Reproduce installation/training on a separate clean environment before final submission. The current installed environment is verified; a new clean environment has not been created.
+4. Record a short demo and attach current screenshots, report and evaluation snapshot.
+5. Treat production database migration, account recovery, distributed rate limiting, load/security testing and deployment as a separately authorized phase.
+6. Investigate matched speed/journey/collision data only if the mentor requires the original additional prediction outputs. Do not infer them from volume.
 
 ## Daily delivery rhythm
 
@@ -150,44 +154,14 @@ Twenty commits in one day produce up to twenty qualifying commit contributions w
 
 Treat 20+ as a stretch target on days with enough independently useful changes. Do not create empty commits, backdate history, or split a coherent change into noise to hit a count. One completed and verified feature is more valuable than a numerical quota. This roadmap does not schedule unattended commits or promise future daily work.
 
-Daily routine:
+Branch policy and GitHub workflow:
 
-1. Pick the day's outcome and break it into reviewable changes with clear completion criteria.
-2. Work on a `codex/` feature branch. Commit each coherent improvement using messages such as `feat: add hourly volume baseline` or `fix: prevent future weather leakage`.
-3. Run relevant checks, push the branch, and open a focused PR. Require Python lint/tests and frontend typecheck/build once those components exist.
-4. Merge completed work into the default branch after checks pass. If preserving individual commits matters, choose a merge strategy that preserves them rather than squashing everything into one commit.
-5. Record what works, measured results, blockers, and tomorrow's outcome. Review shipping progress weekly rather than measuring success by green squares.
+1. Keep `reports/axontra-2026-12-01/`, `.env`, caches, and binaries excluded from commits.
+2. Verify exact local time, complete diff, and full test/lint/build/Docker checks before committing.
+3. Organize FlowCast changes into coherent conventional commits attributed to `negiaryan19`.
+4. Push `codex/readiness-2026-12-03` for CI verification without force-pushing, merging to `main`, or deploying.
 
-Before expecting contributions, check the configured Git author email against your GitHub account. Never expose private customer data or credentials to make the repository look active.
-
-## First implementation backlog
-
-These are 20 meaningful candidate changes in dependency order, not work already done or a guarantee they all fit in one day. Implement and verify each before committing; combine tightly coupled items when needed.
-
-| # | Candidate commit | Done when |
-| --- | --- | --- |
-| 1 | Document project scope and setup | README accurately describes current status and installation |
-| 2 | Configure Python package and dependencies | Clean environment installs reproducibly |
-| 3 | Add ignore rules and environment example | Generated data/secrets stay out of Git |
-| 4 | Configure Python quality checks | Lint and meaningful test harness run locally |
-| 5 | Add Python CI | Workflow runs the same checks on PRs |
-| 6 | Add dataset card and attribution | Source, license, units, geography, and limitations are explicit |
-| 7 | Implement dataset acquisition | Download is repeatable with checksum/provenance recorded |
-| 8 | Validate raw schema | Bad columns, units, and timestamps fail clearly |
-| 9 | Resolve duplicate observations | Deterministic policy yields one record per time/sensor |
-| 10 | Handle missing and invalid observations | Report and tested policy cover gaps and anomalies |
-| 11 | Implement temporal splits | Train precedes validation and test without leakage |
-| 12 | Add persistence baseline | Forecasts and horizon-specific metrics are saved |
-| 13 | Add seasonal baseline | Same-hour-last-week comparison is reproducible |
-| 14 | Add lagged/calendar features | Tests demonstrate no access to future observations |
-| 15 | Add gradient boosting experiment | Training and evaluation run from one command |
-| 16 | Save model metadata and results | Artifact reload reproduces predictions |
-| 17 | Implement API inference | Valid request returns a typed forecast from a loaded artifact |
-| 18 | Add API failure handling | Invalid horizon, missing artifact, and stale-data behavior are tested |
-| 19 | Scaffold React forecast dashboard | Real API forecast renders with loading/error states; build passes |
-| 20 | Add initial map integration | Actual source location is selectable with attribution and data-mode label |
-
-Later implementation days can use the same approach for replay, congestion, reports, accessibility, deployment, and pilot fixes. Add extra commits only for extra completed work.
+The initial 20-item scaffold backlog has been superseded by the verified phase table above; it is no longer an outstanding development checklist.
 
 ## Release acceptance
 
@@ -195,7 +169,7 @@ Later implementation days can use the same approach for replay, congestion, repo
 - The demo predicts supported targets and horizons, displays source period and units, and distinguishes historical replay, simulation, and live observations.
 - The report contains chronological evaluation, baseline comparison, error analysis, limitations, and reproducible model metadata.
 - The 3D view supports selection and replay; reduced-motion and 2D/table alternatives work.
-- Relevant tests and builds pass in CI. A failed provider, unknown location, or unavailable model yields a useful error state.
+- Relevant tests and builds pass locally; verify CI separately after a future authorized push. A failed provider, unknown location, or unavailable model yields a useful error state.
 - Data, map, and model attribution are present. Commercial data rights are checked before a paid deployment.
 - The submission includes a short demo video, architecture explanation, model report, and an honest status for all four requested prediction capabilities.
 - Commercial exploration is optional this month. After submission, measure it through interviews, permitted data access, actual pilot payment, and repeat use. Revenue remains unvalidated until someone pays.

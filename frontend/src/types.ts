@@ -7,11 +7,15 @@ export type Location = {
   coordinate_note?: string;
 };
 
-export type Forecast = {
-  location: Location;
+export type ForecastIdentity = {
   issue_time: string;
   target_time: string;
   horizon_hours: number;
+  model_version: string;
+};
+
+export type Forecast = ForecastIdentity & {
+  location: Location;
   predicted_volume: number;
   units: string;
   model_version: string;
@@ -24,10 +28,12 @@ export type Forecast = {
   >;
 };
 
-export type HistoryPoint = {
+export type HistoryPoint = ForecastIdentity & {
   timestamp: string;
   actual: number;
   predicted: number;
+  absolute_error: number | null;
+  prediction_intervals: Forecast["prediction_intervals"];
 };
 
 export type TrafficPatternPoint = {
@@ -69,7 +75,7 @@ export type AnomalySignal = {
 export type TrafficAnomaly = {
   timestamp: string;
   actual: number;
-  predicted: number;
+  predicted: number | null;
   is_anomaly: boolean;
   normality_score: number;
   z_score?: number | null;
@@ -86,6 +92,8 @@ export type TrafficAlert = {
   detail: string;
   timestamp: string;
   read: boolean;
+  value_kind: string;
+  context: ForecastIdentity;
 };
 
 export type TrafficAlertResponse = {
@@ -93,6 +101,7 @@ export type TrafficAlertResponse = {
   alerts: TrafficAlert[];
   unread_count: number;
   disclaimer: string;
+  context: ForecastIdentity;
 };
 
 export type AlertPreferences = {
@@ -113,6 +122,8 @@ export type WeatherConditions = {
 };
 
 export type WeatherScenario = {
+  context: ForecastIdentity;
+  saved: boolean;
   baseline_prediction: number;
   scenario_prediction: number;
   difference: number;
@@ -124,6 +135,7 @@ export type WeatherScenario = {
 };
 
 export type ScenarioLogEntry = {
+  context: Partial<ForecastIdentity>;
   id: number;
   name: string;
   model_version: string;
@@ -134,7 +146,7 @@ export type ScenarioLogEntry = {
   created_at: string;
 };
 
-export type ForecastExplanation = {
+export type ForecastExplanation = ForecastIdentity & {
   horizon_hours: number;
   predicted_volume: number;
   contributions: Array<{
@@ -147,7 +159,7 @@ export type ForecastExplanation = {
   disclaimer: string;
 };
 
-export type ShapForecastExplanation = {
+export type ShapForecastExplanation = ForecastIdentity & {
   horizon_hours: number;
   base_value: number;
   predicted_volume: number;
@@ -230,6 +242,28 @@ export type MonitoringReport = {
 };
 
 export type SystemMonitoring = {
+  database: {
+    backend: string;
+    connected: boolean;
+    schema_ready: boolean;
+    missing_columns?: string[];
+  };
+  context: ForecastIdentity;
+  replay_window: {
+    as_of: string;
+    window_start: string | null;
+    window_end: string | null;
+    sample_count: number;
+    issued_count: number;
+    pending_observations: number;
+    minimum_samples: number;
+    status: string;
+    metrics: Metric | null;
+    scope: string;
+  };
+  drift_scope: string;
+  evaluation_periods: Record<string, string[]>;
+  sample_counts: Record<string, number>;
   service_version: string;
   database_backend: string;
   copilot_configured: boolean;
@@ -266,6 +300,8 @@ export type CopilotChatResponse = {
   answer: string;
   tools_used: string[];
   model: string;
+  context: ForecastIdentity;
+  evidence: Array<{ tool: string; result: Record<string, unknown> }>;
 };
 
 export type ModelMetadata = {

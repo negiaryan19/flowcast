@@ -7,7 +7,6 @@ type Props = {
   onSelect?: (i: number) => void;
   compact?: boolean;
   horizon?: number;
-  intervalQuantile?: number;
   intervalLevel?: string;
 };
 export function TrafficChart({
@@ -16,7 +15,6 @@ export function TrafficChart({
   onSelect,
   compact = false,
   horizon = 1,
-  intervalQuantile = 0,
   intervalLevel = "90",
 }: Props) {
   const [hover, setHover] = useState<number | null>(null);
@@ -35,7 +33,10 @@ export function TrafficChart({
     1000,
     Math.ceil(
       Math.max(
-        ...points.flatMap((p) => [p.actual, p.predicted + intervalQuantile]),
+        ...points.flatMap((p) => [
+          p.actual,
+          p.prediction_intervals[intervalLevel]?.upper ?? p.predicted,
+        ]),
       ) / 1000,
     ) * 1000,
   );
@@ -47,22 +48,24 @@ export function TrafficChart({
     y = (v: number) => top + (1 - v / max) * (h - top - bottom);
   const path = (key: "actual" | "predicted") =>
     points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p[key])}`).join(" ");
-  const bandPath =
-    intervalQuantile > 0
-      ? [
-          ...points.map(
-            (p, i) =>
-              `${i ? "L" : "M"}${x(i)},${y(Math.min(max, p.predicted + intervalQuantile))}`,
+  const hasIntervals = points.every(
+    (p) => p.prediction_intervals[intervalLevel],
+  );
+  const bandPath = hasIntervals
+    ? [
+        ...points.map(
+          (p, i) =>
+            `${i ? "L" : "M"}${x(i)},${y(p.prediction_intervals[intervalLevel].upper)}`,
+        ),
+        ...[...points]
+          .reverse()
+          .map(
+            (p, idx) =>
+              `L${x(points.length - 1 - idx)},${y(p.prediction_intervals[intervalLevel].lower)}`,
           ),
-          ...[...points]
-            .reverse()
-            .map(
-              (p, idx) =>
-                `L${x(points.length - 1 - idx)},${y(Math.max(0, p.predicted - intervalQuantile))}`,
-            ),
-          "Z",
-        ].join(" ")
-      : "";
+        "Z",
+      ].join(" ")
+    : "";
   const focus = Math.max(
       0,
       Math.min(points.length - 1, hover ?? selected ?? points.length - 1),
@@ -79,13 +82,13 @@ export function TrafficChart({
           <i className="legend-dot predicted" />
           Forecast <strong>{number(point.predicted)}</strong>
         </span>
-        {intervalQuantile > 0 && (
+        {hasIntervals && (
           <span className="chart-band-legend">
             <i className="legend-band" />
-            {intervalLevel}% band{" "}
+            {intervalLevel}% prediction interval{" "}
             <strong>
-              {number(Math.max(0, point.predicted - intervalQuantile))}–
-              {number(point.predicted + intervalQuantile)}
+              {number(point.prediction_intervals[intervalLevel].lower)}–
+              {number(point.prediction_intervals[intervalLevel].upper)}
             </strong>
           </span>
         )}

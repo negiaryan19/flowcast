@@ -2,12 +2,14 @@ services:
   api:
     build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       FLOWCAST_ALLOW_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
       FLOWCAST_MODEL_PATH: /app/artifacts/traffic_volume_1h.joblib
+      FLOWCAST_AUTH_DB: /app/state/accounts.sqlite3
+      FLOWCAST_LOG_SCENARIOS: "true"
     volumes:
-      - ./artifacts:/app/artifacts
+      - flowcast-state:/app/state
 
   frontend:
     build:
@@ -15,6 +17,10 @@ services:
       args:
         VITE_API_URL: http://localhost:8000
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+
+volumes:
+  flowcast-state:
