@@ -20,9 +20,12 @@ def fit_anomaly_detector(training_features: pd.DataFrame) -> IsolationForest:
     """Fit a deterministic detector using only chronologically prior data."""
     if training_features.empty:
         raise ValueError("Cannot fit anomaly detector with no training rows.")
-    return IsolationForest(
+    detector = IsolationForest(
         contamination="auto", n_estimators=100, random_state=42, n_jobs=1
     ).fit(training_features[ANOMALY_FEATURES])
+    detector.flowcast_volume_scale_ = max(1.0, float(training_features["volume_now"].std(ddof=0)))
+    detector.flowcast_reference_ = training_features[ANOMALY_FEATURES].median().to_dict()
+    return detector
 
 
 def score_anomalies(
@@ -36,12 +39,14 @@ def score_anomalies(
     if features.empty:
         return []
     matrix = features[ANOMALY_FEATURES]
-    reference = feature_reference or {feature: 0.0 for feature in ANOMALY_FEATURES}
+    reference = feature_reference or getattr(detector, "flowcast_reference_", None)
+    if reference is None:
+        raise ValueError("Anomaly scoring requires a training reference")
     normality = detector.decision_function(matrix)
     labels = detector.predict(matrix)
-    scale = volume_scale if volume_scale and volume_scale > 0 else max(
-        1.0, float(features["volume_now"].std(ddof=0) or 1.0)
-    )
+    scale = volume_scale or getattr(detector, "flowcast_volume_scale_", None)
+    if scale is None or scale <= 0:
+        raise ValueError("Anomaly scoring requires a positive training volume scale")
     has_mean_24h = "volume_mean_24h" in features.columns
     results: list[dict[str, Any]] = []
     for idx, (row, score, label) in enumerate(
@@ -79,11 +84,7 @@ def score_anomalies(
             reverse=True,
         )[:3]
         severity = (
-            "high"
-            if score < -0.1 or abs(z_score) >= 3.2
-            else "medium"
-            if is_anomaly
-            else "none"
+            "high" if score < -0.1 or abs(z_score) >= 3.2 else "medium" if is_anomaly else "none"
         )
         results.append(
             {

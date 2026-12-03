@@ -11,14 +11,6 @@ WEATHER_BOUNDS: dict[str, tuple[float, float]] = {
     "clouds_all": (0.0, 100.0),
 }
 
-# Typical Minnesota I-94 operating envelopes for transparent out-of-distribution warnings.
-TYPICAL_WEATHER_RANGES: dict[str, tuple[float, float, str]] = {
-    "temp": (245.0, 310.0, "Temperature outside typical historical range (245–310 K)."),
-    "rain_1h": (0.0, 55.0, "Rainfall exceeds typical historical hourly rain (0–55 mm/h)."),
-    "snow_1h": (0.0, 20.0, "Snowfall exceeds typical historical hourly snow (0–20 mm/h)."),
-    "clouds_all": (0.0, 100.0, "Cloud cover outside 0–100%."),
-}
-
 
 def weather_scenario_features(
     baseline: Mapping[str, float],
@@ -46,13 +38,26 @@ def weather_scenario_features(
     return features
 
 
-def scenario_distribution_warnings(overrides: Mapping[str, float]) -> list[str]:
-    """Flag weather inputs that fall outside common historical training ranges."""
+def scenario_distribution_warnings(
+    overrides: Mapping[str, float], support: Mapping[str, Mapping[str, float]] | None = None
+) -> list[str]:
+    """Flag inputs outside the actual horizon-specific training range."""
     warnings: list[str] = []
     for name, value in overrides.items():
-        if name not in TYPICAL_WEATHER_RANGES:
+        if not support or name not in support:
+            warnings.append(
+                f"Training support for {name} is unavailable; scenario reliability is unverified."
+            )
             continue
-        low, high, message = TYPICAL_WEATHER_RANGES[name]
+        low, high = support[name]["min"], support[name]["max"]
         if not low <= float(value) <= high:
-            warnings.append(message)
+            warnings.append(
+                f"{name}={value:g} is outside the training range [{low:g}, {high:g}]. "
+                "The model has no observed training support for this value."
+            )
+        elif low == high:
+            warnings.append(
+                f"{name} was constant at {low:g} in training; "
+                "the model cannot estimate a learned response to changing it."
+            )
     return warnings

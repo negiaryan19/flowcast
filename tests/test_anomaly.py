@@ -56,3 +56,15 @@ def test_anomaly_detector_flags_extreme_z_score_spike() -> None:
     assert result["z_score"] == 25.0
     assert result["severity"] == "high"
     assert "z_score" in result["method"]
+
+
+def test_future_scoring_rows_cannot_change_an_earlier_z_score() -> None:
+    training = pd.DataFrame(
+        [{feature: float(i + 1) for feature in ANOMALY_FEATURES} for i in range(40)]
+    )
+    detector = fit_anomaly_detector(training)
+    sample = training.tail(2).copy()
+    original = score_anomalies(detector, sample)[0]
+    sample.iloc[-1, sample.columns.get_loc("volume_now")] = 1e9
+    changed = score_anomalies(detector, sample)[0]
+    assert original == changed

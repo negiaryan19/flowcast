@@ -63,7 +63,7 @@ def fit_and_measure(
     model.fit(train_features, train_target)  # type: ignore[attr-defined]
     training_seconds = perf_counter() - started
     inference_started = perf_counter()
-    predicted = model.predict(evaluation_features)  # type: ignore[attr-defined]
+    predicted = np.maximum(0, model.predict(evaluation_features))  # type: ignore[attr-defined]
     inference_ms = (perf_counter() - inference_started) * 1000
     buffer = BytesIO()
     joblib.dump(model, buffer, compress=JOBLIB_COMPRESSION)
@@ -87,7 +87,7 @@ def evaluate_models_on_test(
     results: dict[str, dict[str, float]] = {}
     for name, fitted in models.items():
         started = perf_counter()
-        predicted = fitted.predict(test_features)  # type: ignore[attr-defined]
+        predicted = np.maximum(0, fitted.predict(test_features))  # type: ignore[attr-defined]
         inference_ms = (perf_counter() - started) * 1000
         metrics_row = regression_metrics(test_target, np.asarray(predicted))
         metrics_row["inference_ms"] = round(inference_ms, 4)

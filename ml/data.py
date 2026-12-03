@@ -45,6 +45,13 @@ class SplitData:
     train: pd.DataFrame
     validation: pd.DataFrame
     test: pd.DataFrame
+    calibration: pd.DataFrame | None = None
+
+    def periods(self) -> dict[str, pd.DataFrame]:
+        periods = {"train": self.train, "validation": self.validation}
+        if self.calibration is not None:
+            periods["calibration"] = self.calibration
+        return {**periods, "test": self.test}
 
 
 def load_raw(path: Path | str) -> pd.DataFrame:
@@ -114,7 +121,15 @@ def build_features(hourly: pd.DataFrame, horizon: int = 1) -> pd.DataFrame:
     if horizon > 168:
         raise ValueError("Forecast horizon must be at most 168 hours for the weekly baseline")
 
-    data = hourly.copy()
+    if not isinstance(hourly.index, pd.DatetimeIndex) or not hourly.index.is_unique:
+        raise ValueError("Features require unique hourly timestamps; clean duplicates first")
+    if hourly.empty or not hourly.index.is_monotonic_increasing:
+        raise ValueError("Features require non-empty chronologically ordered observations")
+    if not (hourly.index == hourly.index.floor("h")).all():
+        raise ValueError("Observations must be aligned to whole hours")
+    # Shifts represent elapsed hours, never positions in a series with missing hours.
+    data = hourly.reindex(pd.date_range(hourly.index.min(), hourly.index.max(), freq="h"))
+    data["observed"] = data["traffic_volume"].notna()
     index = data.index
     data["is_holiday"] = (data["holiday"] != "None").astype(int)
     data["hour_sin"] = np.sin(2 * np.pi * index.hour / 24)
@@ -132,12 +147,14 @@ def build_features(hourly: pd.DataFrame, horizon: int = 1) -> pd.DataFrame:
     data["seasonal_baseline"] = data["traffic_volume"].shift(168 - horizon)
     data["target"] = data["traffic_volume"].shift(-horizon)
     data["target_time"] = index + timedelta(hours=int(horizon))
+    data["issue_time"] = index
 
     keep = FEATURE_COLUMNS + [
         "persistence_baseline",
         "seasonal_baseline",
         "target",
         "target_time",
+        "issue_time",
         "observed",
     ]
     return data[keep].dropna(
@@ -146,17 +163,42 @@ def build_features(hourly: pd.DataFrame, horizon: int = 1) -> pd.DataFrame:
 
 
 def chronological_split(
-    features: pd.DataFrame, train_fraction: float = 0.70, validation_fraction: float = 0.15
+    features: pd.DataFrame,
+    train_fraction: float = 0.70,
+    validation_fraction: float = 0.075,
+    calibration_fraction: float = 0.075,
 ) -> SplitData:
-    if not 0 < train_fraction < 1 or not 0 < validation_fraction < 1:
+    fractions = (train_fraction, validation_fraction, calibration_fraction)
+    if any(not 0 < fraction < 1 for fraction in fractions):
         raise ValueError("Split fractions must be between zero and one")
-    if train_fraction + validation_fraction >= 1:
-        raise ValueError("Training and validation fractions must leave a test period")
+    if sum(fractions) >= 1:
+        raise ValueError("Training, validation and calibration must leave a test period")
+    if not features.index.is_unique or not features.index.is_monotonic_increasing:
+        raise ValueError("Split requires unique chronologically ordered issue times")
+    if "target_time" not in features:
+        raise ValueError("Split requires target_time to check label availability")
 
     train_end = int(len(features) * train_fraction)
     validation_end = int(len(features) * (train_fraction + validation_fraction))
+    calibration_end = int(len(features) * sum(fractions))
+    partitions = [
+        features.iloc[:train_end].copy(),
+        features.iloc[train_end:validation_end].copy(),
+        features.iloc[validation_end:calibration_end].copy(),
+        features.iloc[calibration_end:].copy(),
+    ]
+    if any(frame.empty for frame in partitions):
+        raise ValueError("Not enough data for four chronological partitions")
+    for i in range(3):
+        # A label equal to the next issue time is also excluded: the fit and
+        # calibration must be complete strictly before that forecast is issued.
+        cutoff = partitions[i + 1].index.min()
+        partitions[i] = partitions[i].loc[partitions[i]["target_time"] < cutoff].copy()
+    if any(frame.empty for frame in partitions):
+        raise ValueError("Not enough data after purging unavailable future labels")
     return SplitData(
-        train=features.iloc[:train_end].copy(),
-        validation=features.iloc[train_end:validation_end].copy(),
-        test=features.iloc[validation_end:].copy(),
+        train=partitions[0],
+        validation=partitions[1],
+        calibration=partitions[2],
+        test=partitions[3],
     )

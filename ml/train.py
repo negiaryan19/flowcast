@@ -23,7 +23,7 @@ from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_
 from ml.diagnostics import historical_drift_report, model_diagnostics
 from ml.download_data import CSV_PATH, download
 from ml.explain import global_feature_importance
-from ml.intervals import calibrate_intervals
+from ml.intervals import calibrate_intervals, forecast_intervals, interval_subgroup_coverage
 from ml.patterns import hourly_weekday_pattern, traffic_pattern_summary
 from ml.validation import verify_chronological_split
 
@@ -54,7 +54,7 @@ def metrics(actual: pd.Series, predicted: np.ndarray | pd.Series) -> dict[str, f
 def predict_champion(artifact: dict, frame: pd.DataFrame) -> np.ndarray:
     champion = artifact["champion"]
     if artifact.get("model") is not None:
-        return artifact["model"].predict(frame[FEATURE_COLUMNS])
+        return np.maximum(0, artifact["model"].predict(frame[FEATURE_COLUMNS]))
     return frame[f"{champion}_baseline"].to_numpy()
 
 
@@ -90,8 +90,8 @@ def train(horizon: int = 1) -> dict:
     champion_model = trained_models.get(champion)
 
     artifact = {
-        "schema_version": 1,
-        "model_version": f"0.4.0-h{horizon}",
+        "schema_version": 2,
+        "model_version": f"0.5.0-h{horizon}",
         "trained_at": datetime.now(UTC).isoformat(),
         "champion": champion,
         "model": champion_model,
@@ -119,7 +119,8 @@ def train(horizon: int = 1) -> dict:
     }
     test_predictions = predict_champion(artifact, split.test)
     train_predictions = predict_champion(artifact, split.train)
-    validation_predictions = predict_champion(artifact, split.validation)
+    assert split.calibration is not None
+    calibration_predictions = predict_champion(artifact, split.calibration)
     test_candidates = evaluate_models_on_test(
         trained_models, split.test[FEATURE_COLUMNS], split.test["target"]
     )
@@ -144,8 +145,8 @@ def train(horizon: int = 1) -> dict:
         test_results["champion"]["mae"],
     )
     artifact["prediction_intervals"] = calibrate_intervals(
-        split.validation["target"],
-        validation_predictions,
+        split.calibration["target"],
+        calibration_predictions,
         split.test["target"],
         test_predictions,
     )
@@ -153,6 +154,11 @@ def train(horizon: int = 1) -> dict:
     artifact["traffic_patterns"] = hourly_weekday_pattern(hourly)
     artifact["traffic_pattern_summary"] = traffic_pattern_summary(hourly)
     artifact["feature_reference"] = split.train[FEATURE_COLUMNS].median().to_dict()
+    artifact["weather_training_support"] = {
+        name: {"min": float(split.train[name].min()), "max": float(split.train[name].max())}
+        for name in ("temp", "rain_1h", "snow_1h", "clouds_all")
+    }
+    artifact["weather_input_policy"] = "Issue-time observed weather; past-only fill up to 3 hours"
     artifact["global_feature_importance"] = (
         global_feature_importance(
             champion_model, split.validation[FEATURE_COLUMNS], split.validation["target"]
@@ -162,9 +168,11 @@ def train(horizon: int = 1) -> dict:
     )
     anomaly_detector = fit_anomaly_detector(split.train)
     artifact["anomaly_detector"] = anomaly_detector
-    anomaly_feature_reference = split.train[
-        ["volume_now", "volume_lag_24h", "volume_lag_168h", "rain_1h", "snow_1h"]
-    ].median().to_dict()
+    anomaly_feature_reference = (
+        split.train[["volume_now", "volume_lag_24h", "volume_lag_168h", "rain_1h", "snow_1h"]]
+        .median()
+        .to_dict()
+    )
     anomaly_volume_scale = float(split.train["volume_now"].std(ddof=0) or 1.0)
     artifact["anomaly_feature_reference"] = anomaly_feature_reference
     artifact["anomaly_volume_scale"] = anomaly_volume_scale
@@ -188,11 +196,28 @@ def train(horizon: int = 1) -> dict:
     artifact["history"] = [
         {
             "timestamp": target_time.isoformat(),
+            "issue_time": issue_time.isoformat(),
+            "target_time": target_time.isoformat(),
+            "horizon_hours": horizon,
+            "model_version": artifact["model_version"],
+            "features": row[FEATURE_COLUMNS].to_dict(),
+            "baselines": {
+                name: float(row[f"{name}_baseline"]) for name in ("persistence", "seasonal")
+            },
             "actual": round(float(actual), 1),
             "predicted": round(float(predicted), 1),
-            "anomaly": anomaly,
+            "prediction_intervals": forecast_intervals(
+                float(predicted), artifact["prediction_intervals"]
+            ),
+            "anomaly": {
+                **anomaly,
+                "timestamp": issue_time.isoformat(),
+                "actual": float(row["volume_now"]),
+                "value_kind": "observed",
+            },
         }
-        for target_time, actual, predicted, anomaly in zip(
+        for (issue_time, row), target_time, actual, predicted, anomaly in zip(
+            history.iterrows(),
             history["target_time"],
             history["target"],
             history_predictions,
@@ -209,11 +234,14 @@ def train(horizon: int = 1) -> dict:
             "prepared": len(prepared),
             "train": len(split.train),
             "validation": len(split.validation),
+            "calibration": len(split.calibration),
             "test": len(split.test),
+            "purged": len(prepared) - sum(len(frame) for frame in split.periods().values()),
         },
         "periods": {
             "train": [str(split.train.index.min()), str(split.train.index.max())],
             "validation": [str(split.validation.index.min()), str(split.validation.index.max())],
+            "calibration": [str(split.calibration.index.min()), str(split.calibration.index.max())],
             "test": [str(split.test.index.min()), str(split.test.index.max())],
         },
         "validation": validation_results,
@@ -223,11 +251,22 @@ def train(horizon: int = 1) -> dict:
         "diagnostics": artifact["diagnostics"],
         "monitoring": artifact["monitoring"],
         "prediction_intervals": artifact["prediction_intervals"],
+        "interval_subgroup_coverage": interval_subgroup_coverage(
+            split.test, test_predictions, artifact["prediction_intervals"]
+        ),
         "global_feature_importance": artifact["global_feature_importance"],
         "data_quality": artifact["data_quality"],
         "traffic_patterns": artifact["traffic_patterns"],
         "traffic_pattern_summary": artifact["traffic_pattern_summary"],
         "anomaly_training_period": artifact["anomaly_training_period"],
+        "source_period": artifact["source_period"],
+        "model_version": artifact["model_version"],
+        "horizon_hours": horizon,
+        "target_periods": {
+            name: [str(frame["target_time"].min()), str(frame["target_time"].max())]
+            for name, frame in split.periods().items()
+        },
+        "weather_input_policy": artifact["weather_input_policy"],
     }
 
     artifact["evaluation_periods"] = report["periods"]
