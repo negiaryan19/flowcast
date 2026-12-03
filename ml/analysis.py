@@ -20,8 +20,13 @@ def segment_error_analysis(frame: pd.DataFrame, predictions: np.ndarray) -> dict
     if len(frame) != len(predictions):
         raise ValueError("Predictions must align with the evaluation frame")
     predicted = pd.Series(predictions, index=frame.index)
-    weekday = frame.index.dayofweek < 5
-    peak = weekday & frame.index.hour.isin([7, 8, 9, 15, 16, 17, 18])
+    target_times = (
+        pd.DatetimeIndex(frame["target_time"])
+        if "target_time" in frame.columns
+        else pd.DatetimeIndex(frame.index)
+    )
+    weekday = target_times.dayofweek < 5
+    peak = weekday & target_times.hour.isin([7, 8, 9, 15, 16, 17, 18])
     masks = {
         "peak_weekday": peak,
         "off_peak_weekday": weekday & ~peak,

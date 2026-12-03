@@ -40,4 +40,13 @@ def test_shap_tree_explainer_is_additive_and_includes_summary(model_cls) -> None
 
     assert abs(reconstructed - expected) < 0.05
     assert explanation["contributions"][0]["feature"] == "traffic"
-    assert "Strongest model associations" in explanation["summary"]
+    assert "expected model output" in explanation["summary"]
+
+
+def test_explanation_includes_non_negative_forecast_floor() -> None:
+    frame = pd.DataFrame({"traffic": [float(i) for i in range(40)]})
+    model = RandomForestRegressor(n_estimators=4, random_state=42).fit(frame, [-10.0] * 40)
+    result = explain_with_shap(model, {"traffic": 2.0}, {"traffic": 20.0})
+    assert result["prediction"] == 0.0
+    assert result["base_value"] + sum(c["shap_value"] for c in result["contributions"]) == 0.0
+    assert any(c["feature"] == "non_negative_output_floor" for c in result["contributions"])

@@ -42,7 +42,12 @@ def test_chronological_split_keeps_future_test_period() -> None:
 
     assert split.train.index.max() < split.validation.index.min()
     assert split.validation.index.max() < split.test.index.min()
-    assert len(split.train) + len(split.validation) + len(split.test) == len(features)
+    assert split.calibration is not None
+    assert sum(len(frame) for frame in split.periods().values()) < len(features)
+    for before, after in zip(
+        list(split.periods().values()), list(split.periods().values())[1:], strict=False
+    ):
+        assert before["target_time"].max() < after.index.min()
 
 
 def test_horizon_must_be_positive() -> None:

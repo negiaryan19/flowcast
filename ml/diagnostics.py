@@ -9,6 +9,38 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
+from ml.benchmark import regression_metrics
+
+
+def replay_monitoring(artifact: dict[str, Any], selected: dict[str, Any]) -> dict[str, Any]:
+    """Score only targets observed by the selected forecast's issue timestamp."""
+    cutoff = selected["issue_time"]
+    issued = [
+        p for p in artifact.get("history", []) if p.get("issue_time", p["timestamp"]) <= cutoff
+    ]
+    matched = [p for p in issued if p["timestamp"] <= cutoff and p.get("actual") is not None]
+    count = len(matched)
+    return {
+        "as_of": cutoff,
+        "time_basis": "source local time",
+        "window_start": matched[0]["timestamp"] if matched else None,
+        "window_end": matched[-1]["timestamp"] if matched else None,
+        "sample_count": count,
+        "issued_count": len(issued),
+        "pending_observations": len(issued) - count,
+        "minimum_samples": 10,
+        "status": "ok" if count >= 10 else "insufficient_data",
+        "metrics": regression_metrics(
+            pd.Series([p["actual"] for p in matched]), np.array([p["predicted"] for p in matched])
+        )
+        if count >= 10
+        else None,
+        "scope": (
+            "Trailing replay forecasts with observed targets at or before issue time; "
+            "not live monitoring."
+        ),
+    }
+
 
 def _bucket_metrics(actual: pd.Series, predicted: pd.Series) -> dict[str, float | int]:
     return {
@@ -27,16 +59,21 @@ def model_diagnostics(frame: pd.DataFrame, predictions: np.ndarray) -> dict[str,
     pred = pd.Series(predictions, index=frame.index, dtype=float)
     residuals = actual - pred
     abs_err = residuals.abs()
+    target_times = (
+        pd.DatetimeIndex(frame["target_time"])
+        if "target_time" in frame.columns
+        else pd.DatetimeIndex(frame.index)
+    )
 
     hourly_error = [
         {"hour": int(hour), **_bucket_metrics(actual[mask], pred[mask])}
         for hour in range(24)
-        if (mask := (frame.index.hour == hour)).any()
+        if (mask := (target_times.hour == hour)).any()
     ]
     weekday_error = [
         {"weekday": int(day), **_bucket_metrics(actual[mask], pred[mask])}
         for day in range(7)
-        if (mask := (frame.index.dayofweek == day)).any()
+        if (mask := (target_times.dayofweek == day)).any()
     ]
 
     holiday_mask = frame["is_holiday"] == 1

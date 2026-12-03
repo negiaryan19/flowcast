@@ -23,9 +23,9 @@ def _human_summary(contributions: list[dict[str, float | str]]) -> str:
         name = str(top_negative["feature"]).replace("_", " ")
         parts.append(f"{name} ({float(top_negative['shap_value']):.1f} veh/h)")
     if not parts:
-        return "Model associations are close to the training median reference."
+        return "Model associations are close to this explainer's expected-output baseline."
     return (
-        "Strongest model associations relative to the training median: "
+        "Strongest contributions relative to the explainer's expected model output: "
         + " and ".join(parts)
         + "."
     )
@@ -62,12 +62,21 @@ def explain_with_shap(
         }
         for index, feature in enumerate(columns)
     ]
+    raw_prediction = float(explanation.values[0].sum() + explanation.base_values[0])
+    if raw_prediction < 0:
+        contributions.append(
+            {
+                "feature": "non_negative_output_floor",
+                "value": 0.0,
+                "shap_value": round(-raw_prediction, 4),
+            }
+        )
     sorted_items = sorted(
         contributions, key=lambda item: abs(float(item["shap_value"])), reverse=True
     )
     return {
         "base_value": round(float(explanation.base_values[0]), 4),
-        "prediction": round(float(explanation.values[0].sum() + explanation.base_values[0]), 4),
+        "prediction": round(max(0.0, raw_prediction), 4),
         "contributions": sorted_items,
         "summary": _human_summary(sorted_items),
     }

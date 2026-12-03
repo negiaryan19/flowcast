@@ -25,6 +25,24 @@ def test_segment_analysis_counts_and_errors() -> None:
     assert all(segment["mae"] == 10 for segment in result.values())
 
 
+def test_segment_analysis_uses_target_time_when_present() -> None:
+    index = pd.to_datetime(["2026-01-09 20:00", "2026-01-05 02:00"])  # Fri 20h, Mon 02h issue
+    frame = pd.DataFrame(
+        {
+            "target": [1000.0, 4000.0],
+            "rain_1h": [0.0, 0.0],
+            "snow_1h": [0.0, 0.0],
+            "target_time": index + pd.Timedelta(hours=6),  # Sat 02h (weekend), Mon 08h (peak)
+        },
+        index=index,
+    )
+    result = segment_error_analysis(frame, np.array([900.0, 3800.0]))
+
+    assert result["weekend"]["mae"] == 100.0
+    assert result["peak_weekday"]["mae"] == 200.0
+    assert "off_peak_weekday" not in result
+
+
 def test_segment_analysis_rejects_misaligned_predictions() -> None:
     frame = pd.DataFrame(
         {"target": [1.0], "rain_1h": [0.0], "snow_1h": [0.0]},
