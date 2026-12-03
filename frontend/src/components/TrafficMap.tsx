@@ -317,12 +317,20 @@ export function TrafficMap({
     });
   }
 
-  function toggleFullscreen() {
+  async function toggleFullscreen() {
     if (!shellRef.current) return;
-    if (document.fullscreenElement === shellRef.current) {
-      void document.exitFullscreen();
-    } else {
-      void shellRef.current.requestFullscreen?.();
+    try {
+      if (document.fullscreenElement === shellRef.current) {
+        await document.exitFullscreen();
+      } else {
+        if (!shellRef.current.requestFullscreen)
+          throw new Error("Unsupported fullscreen");
+        await shellRef.current.requestFullscreen();
+      }
+    } catch {
+      setError(
+        "Fullscreen is unavailable in this browser. The embedded map remains usable.",
+      );
     }
   }
 
@@ -336,12 +344,14 @@ export function TrafficMap({
         <div className="map-view-switch">
           <button
             className={!threeD ? "selected" : ""}
+            disabled={!ready}
             onClick={() => setCamera(false)}
           >
             2D
           </button>
           <button
             className={threeD ? "selected" : ""}
+            disabled={!ready}
             onClick={() => setCamera(true)}
           >
             Isometric 3D
@@ -352,6 +362,7 @@ export function TrafficMap({
         <button
           title="Zoom in"
           aria-label="Zoom in"
+          disabled={!ready}
           onClick={() =>
             mapRef.current?.zoomIn({ duration: reducedMotion ? 0 : 300 })
           }
@@ -361,6 +372,7 @@ export function TrafficMap({
         <button
           title="Zoom out"
           aria-label="Zoom out"
+          disabled={!ready}
           onClick={() =>
             mapRef.current?.zoomOut({ duration: reducedMotion ? 0 : 300 })
           }
@@ -371,6 +383,7 @@ export function TrafficMap({
         <button
           title="Recenter map"
           aria-label="Recenter map"
+          disabled={!ready}
           onClick={recenter}
         >
           <Icon name="target" />

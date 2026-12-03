@@ -23,13 +23,22 @@ export function downloadFile(name: string, content: string, type: string) {
 export function exportHistory(points: HistoryPoint[]) {
   downloadFile(
     "flowcast-forecast-history.csv",
-    "source_local_time,observed_vehicles_per_hour,predicted_vehicles_per_hour,absolute_error\n" +
+    "issue_time,target_time,horizon_hours,model_version,observed_vehicles_per_hour,predicted_vehicles_per_hour,absolute_error\n" +
       points
         .map(
           (p) =>
-            `${p.timestamp},${p.actual},${p.predicted},${Math.abs(p.actual - p.predicted).toFixed(1)}`,
+            `${p.issue_time},${p.target_time},${p.horizon_hours},${p.model_version},${p.actual},${p.predicted},${Math.abs(p.actual - p.predicted).toFixed(1)}`,
         )
         .join("\n"),
     "text/csv;charset=utf-8",
   );
+}
+// Quoting alone does not stop spreadsheet formulas in user-controlled labels.
+export function csvCell(value: string | number | null | undefined) {
+  if (typeof value === "number") return String(value);
+  const text = value ?? "";
+  const safe = /^[\s\u0000-\u001f]*[=+\-@]|^[\t\r\n]/.test(text)
+    ? `'${text}`
+    : text;
+  return `"${safe.replaceAll('"', '""')}"`;
 }

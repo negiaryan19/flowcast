@@ -1,17 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { explainForecast, explainForecastShap } from "../api";
 import { number } from "../lib/format";
 import type {
   ForecastExplanation as SensitivityExplanation,
+  ForecastIdentity,
   ShapForecastExplanation,
 } from "../types";
 
 export function ForecastExplanation({
-  horizon,
+  context,
   expandedByDefault = false,
 }: {
-  horizon: number;
+  context: ForecastIdentity;
   expandedByDefault?: boolean;
 }) {
   const [mode, setMode] = useState<"shap" | "sensitivity">("shap");
@@ -22,38 +23,66 @@ export function ForecastExplanation({
     useState<SensitivityExplanation | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const generation = useRef(0);
 
   async function explain(selectedMode = mode) {
+    const requestId = ++generation.current;
     setPending(true);
     setError("");
     try {
-      if (selectedMode === "shap") {
-        setShapResult(await explainForecastShap(horizon));
-      } else {
-        setSensitivityResult(await explainForecast(horizon));
+      const result =
+        selectedMode === "shap"
+          ? await explainForecastShap(context)
+          : await explainForecast(context);
+      if (requestId !== generation.current) return;
+      if (
+        result.target_time !== context.target_time ||
+        result.issue_time !== context.issue_time ||
+        result.horizon_hours !== context.horizon_hours ||
+        result.model_version !== context.model_version
+      ) {
+        throw new Error(
+          "Explanation does not match the selected forecast. Refresh the workspace.",
+        );
       }
+      if (selectedMode === "shap")
+        setShapResult(result as ShapForecastExplanation);
+      else setSensitivityResult(result as SensitivityExplanation);
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Forecast explanation is unavailable.",
-      );
+      if (requestId === generation.current)
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : "Forecast explanation is unavailable.",
+        );
     } finally {
-      setPending(false);
+      if (requestId === generation.current) setPending(false);
     }
   }
 
   useEffect(() => {
+    ++generation.current;
+    setPending(false);
+    setError("");
     setShapResult(null);
     setSensitivityResult(null);
     if (expandedByDefault) {
       void explain(mode);
     }
-  }, [horizon, expandedByDefault]);
+    return () => {
+      ++generation.current;
+    };
+  }, [
+    context.issue_time,
+    context.target_time,
+    context.horizon_hours,
+    context.model_version,
+    expandedByDefault,
+  ]);
 
   const activeItems =
     mode === "shap"
-      ? (shapResult?.contributions ?? []).slice(0, 6).map((item) => ({
+      ? (shapResult?.contributions ?? []).map((item) => ({
           feature: item.feature,
           value: item.value,
           delta: item.shap_value,
@@ -86,6 +115,7 @@ export function ForecastExplanation({
           <button
             type="button"
             className={mode === "shap" ? "active" : ""}
+            disabled={pending}
             onClick={() => {
               setMode("shap");
               if (hasOutput) void explain("shap");
@@ -96,6 +126,7 @@ export function ForecastExplanation({
           <button
             type="button"
             className={mode === "sensitivity" ? "active" : ""}
+            disabled={pending}
             onClick={() => {
               setMode("sensitivity");
               if (hasOutput) void explain("sensitivity");

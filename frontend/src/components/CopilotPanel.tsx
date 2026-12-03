@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   clearCopilotHistory,
@@ -6,20 +6,20 @@ import {
   getCopilotStatus,
   sendCopilotQuestion,
 } from "../api";
-import type { CopilotMessage, CopilotStatus } from "../types";
+import type { CopilotMessage, CopilotStatus, ForecastIdentity } from "../types";
 
 const SUGGESTED = [
   "Why is traffic predicted at this level for the current forecast?",
   "Which model has the lowest validation and test error?",
-  "How does rainfall affect the one-hour forecast?",
+  "Compare a rain scenario for the selected forecast.",
   "Show the historically busiest and quietest hours.",
 ];
 
 export function CopilotPanel({
-  horizon,
+  context,
   signedIn,
 }: {
-  horizon: number;
+  context: ForecastIdentity;
   signedIn: boolean;
 }) {
   const [status, setStatus] = useState<CopilotStatus | null>(null);
@@ -27,26 +27,50 @@ export function CopilotPanel({
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [statusError, setStatusError] = useState("");
+  const [statusAttempt, setStatusAttempt] = useState(0);
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      ++generation.current;
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
+    setStatusError("");
+    setStatus(null);
     getCopilotStatus()
       .then((res) => active && setStatus(res))
-      .catch(() => {});
+      .catch(
+        () =>
+          active &&
+          setStatusError("Copilot status is unavailable. Please retry."),
+      );
     return () => {
       active = false;
     };
-  }, []);
+  }, [statusAttempt]);
 
   useEffect(() => {
     let active = true;
+    const requestId = generation.current;
     if (!signedIn) {
       setMessages([]);
       return;
     }
     getCopilotHistory()
-      .then((res) => active && setMessages(res))
-      .catch(() => {});
+      .then(
+        (res) => active && requestId === generation.current && setMessages(res),
+      )
+      .catch(
+        () =>
+          active &&
+          setError(
+            "Saved conversation could not be loaded. Your new questions remain available.",
+          ),
+      );
     return () => {
       active = false;
     };
@@ -54,7 +78,8 @@ export function CopilotPanel({
 
   async function ask(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
+    if (trimmed.length < 2 || trimmed.length > 1000 || busy) return;
+    const requestId = ++generation.current;
     setError("");
     setBusy(true);
     setMessages((prev) => [
@@ -63,7 +88,17 @@ export function CopilotPanel({
     ]);
     setQuestion("");
     try {
-      const reply = await sendCopilotQuestion(trimmed, horizon);
+      const reply = await sendCopilotQuestion(trimmed, context);
+      if (requestId !== generation.current) return;
+      if (
+        reply.context.target_time !== context.target_time ||
+        reply.context.horizon_hours !== context.horizon_hours ||
+        reply.context.model_version !== context.model_version ||
+        reply.context.issue_time !== context.issue_time
+      )
+        throw new Error(
+          "Copilot answer belongs to a different forecast. Please retry.",
+        );
       setMessages((prev) => [
         ...prev,
         {
@@ -73,24 +108,34 @@ export function CopilotPanel({
         },
       ]);
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Unable to reach AI Copilot.",
-      );
+      if (requestId === generation.current)
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : "Unable to reach AI Copilot.",
+        );
     } finally {
-      setBusy(false);
+      if (requestId === generation.current) setBusy(false);
     }
   }
 
   async function resetChat() {
+    ++generation.current;
+    setBusy(true);
     setError("");
     if (signedIn) {
       try {
         await clearCopilotHistory();
-      } catch {}
+      } catch {
+        setError(
+          "Could not clear saved conversation. Please retry; messages have been preserved.",
+        );
+        setBusy(false);
+        return;
+      }
     }
     setMessages([]);
+    setBusy(false);
   }
 
   return (
@@ -100,14 +145,34 @@ export function CopilotPanel({
           <span className="caps">GROUNDED TOOL-CALLING ASSISTANT</span>
           <h2>FlowCast AI Copilot</h2>
           <p>
-            Answers strictly from verified FlowCast forecasts, diagnostics,
-            anomalies, and weather scenarios.
+            Backend evidence for +{context.horizon_hours}h, target{" "}
+            {context.target_time} (source local time). Previous messages retain
+            their original forecast context.
           </p>
         </div>
         <span className={`pill ${status?.configured ? "green" : "subtle"}`}>
-          {status?.configured ? "Provider active" : "Key required"}
+          {statusError
+            ? "Unavailable"
+            : !status
+              ? "Checking provider…"
+              : status.configured
+                ? "Key configured"
+                : "Key required"}
         </span>
       </div>
+
+      {statusError && (
+        <div role="alert">
+          <p>{statusError}</p>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setStatusAttempt((n) => n + 1)}
+          >
+            Retry Copilot status
+          </button>
+        </div>
+      )}
 
       {status && !status.configured && (
         <div className="copilot-disabled" role="status">
@@ -177,6 +242,8 @@ export function CopilotPanel({
         <input
           type="text"
           aria-label="Ask FlowCast Copilot"
+          minLength={2}
+          maxLength={1000}
           placeholder={
             status?.configured
               ? "Ask about forecasts, anomalies, or weather sensitivity…"
@@ -189,7 +256,7 @@ export function CopilotPanel({
         <button
           className="primary-button"
           type="submit"
-          disabled={!status?.configured || busy || !question.trim()}
+          disabled={!status?.configured || busy || question.trim().length < 2}
         >
           {busy ? "Analyzing…" : "Ask Copilot"}
         </button>
@@ -197,6 +264,7 @@ export function CopilotPanel({
           <button
             type="button"
             className="secondary-button"
+            disabled={busy}
             onClick={() => void resetChat()}
           >
             Clear

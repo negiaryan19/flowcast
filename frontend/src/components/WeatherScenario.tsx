@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   deleteScenario,
@@ -6,11 +6,12 @@ import {
   renameScenario,
   runWeatherScenario,
 } from "../api";
-import { downloadFile, number, sourceTime } from "../lib/format";
+import { csvCell, downloadFile, number, sourceTime } from "../lib/format";
 import type {
   ScenarioLogEntry,
   WeatherScenario,
   WeatherScenarioInput,
+  ForecastIdentity,
 } from "../types";
 
 type Field = {
@@ -36,27 +37,50 @@ const fields: Field[] = [
   },
 ];
 
-export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
+export function WeatherScenario({
+  signedIn = false,
+  context,
+}: {
+  signedIn?: boolean;
+  context: ForecastIdentity;
+}) {
   const [name, setName] = useState("");
   const [values, setValues] = useState<Omit<WeatherScenarioInput, "name">>({
     rain_1h: 10,
   });
   const [result, setResult] = useState<WeatherScenario | null>(null);
   const [saved, setSaved] = useState<ScenarioLogEntry[]>([]);
+  const [savedError, setSavedError] = useState("");
+  const [savedLoading, setSavedLoading] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const generation = useRef(0);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      ++generation.current;
+    };
+  }, []);
 
   async function refreshSaved() {
     if (!signedIn) {
       setSaved([]);
       return;
     }
+    setSavedLoading(true);
+    setSavedError("");
     try {
-      setSaved(await loadRecentScenarios(12));
+      const rows = await loadRecentScenarios(12);
+      if (active.current) setSaved(rows);
     } catch {
-      setSaved([]);
+      if (active.current)
+        setSavedError("Saved scenarios could not be loaded. Please retry.");
+    } finally {
+      if (active.current) setSavedLoading(false);
     }
   }
 
@@ -68,30 +92,52 @@ export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
     key: keyof Omit<WeatherScenarioInput, "name">,
     value: string,
   ) {
-    setResult(null);
+    invalidateResult();
     setValues((current) => ({
       ...current,
       [key]: value === "" ? undefined : Number(value),
     }));
   }
 
+  function invalidateResult() {
+    ++generation.current;
+    setPending(false);
+    setResult(null);
+    setError("");
+  }
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const requestId = ++generation.current;
     setError("");
     setPending(true);
     try {
-      const response = await runWeatherScenario({
-        ...values,
-        ...(name.trim() ? { name: name.trim() } : {}),
-      });
+      const response = await runWeatherScenario(
+        {
+          ...values,
+          ...(name.trim() ? { name: name.trim() } : {}),
+        },
+        context,
+      );
+      if (requestId !== generation.current) return;
+      if (
+        response.context.target_time !== context.target_time ||
+        response.context.horizon_hours !== context.horizon_hours ||
+        response.context.model_version !== context.model_version ||
+        response.context.issue_time !== context.issue_time
+      )
+        throw new Error(
+          "Scenario belongs to a different forecast. Please retry.",
+        );
       setResult(response);
       if (signedIn) await refreshSaved();
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "Scenario unavailable.",
-      );
+      if (requestId === generation.current)
+        setError(
+          reason instanceof Error ? reason.message : "Scenario unavailable.",
+        );
     } finally {
-      setPending(false);
+      if (requestId === generation.current) setPending(false);
     }
   }
 
@@ -122,11 +168,24 @@ export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
 
   function exportSavedCsv() {
     const csv =
-      "id,name,baseline,scenario,difference,overrides,created_at\n" +
+      "id,name,baseline,scenario,difference,overrides,created_at,issue_time,target_time,horizon_hours,model_version\n" +
       saved
-        .map(
-          (item) =>
-            `${item.id},"${item.name.replaceAll('"', '""')}",${item.baseline_prediction},${item.scenario_prediction},${item.difference},"${JSON.stringify(item.overrides).replaceAll('"', '""')}",${item.created_at}`,
+        .map((item) =>
+          [
+            item.id,
+            item.name,
+            item.baseline_prediction,
+            item.scenario_prediction,
+            item.difference,
+            JSON.stringify(item.overrides),
+            item.created_at,
+            item.context.issue_time,
+            item.context.target_time,
+            item.context.horizon_hours,
+            item.context.model_version,
+          ]
+            .map(csvCell)
+            .join(","),
         )
         .join("\n");
     downloadFile("flowcast-scenarios.csv", csv, "text/csv;charset=utf-8");
@@ -140,7 +199,9 @@ export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
           <h2 id="scenario-title">Weather scenario simulator</h2>
           <p>
             Change known weather inputs while traffic history and calendar stay
-            fixed. Outputs are model sensitivity estimates, not causal proofs.
+            fixed. Outputs are model sensitivity estimates, not causal proofs.{" "}
+            Selected +{context.horizon_hours}h target: {context.target_time}{" "}
+            (source local time), model {context.model_version}.
           </p>
         </div>
         <span className="pill subtle">Experimental</span>
@@ -195,10 +256,9 @@ export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
             type="button"
             className="secondary-button"
             onClick={() => {
+              invalidateResult();
               setName("");
               setValues({ rain_1h: 10 });
-              setResult(null);
-              setError("");
             }}
           >
             Reset
@@ -213,15 +273,15 @@ export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
       {result && (
         <div className="scenario-result" aria-live="polite">
           <div>
-            <span>Baseline</span>
+            <span>Baseline · vehicles/hour</span>
             <strong>{number(result.baseline_prediction, 1)}</strong>
           </div>
           <div>
-            <span>Scenario</span>
+            <span>Simulated · vehicles/hour</span>
             <strong>{number(result.scenario_prediction, 1)}</strong>
           </div>
           <div className={result.difference >= 0 ? "increase" : "decrease"}>
-            <span>Change</span>
+            <span>Estimated change · vehicles/hour</span>
             <strong>
               {result.difference >= 0 ? "+" : ""}
               {number(result.difference, 1)}
@@ -258,6 +318,19 @@ export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
             Sign in with a local/workspace account to save, rename, duplicate,
             or delete scenarios.
           </p>
+        ) : savedError ? (
+          <div role="alert">
+            <p>{savedError}</p>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void refreshSaved()}
+            >
+              Retry saved scenarios
+            </button>
+          </div>
+        ) : savedLoading ? (
+          <p className="summary-note">Loading saved scenarios…</p>
         ) : !saved.length ? (
           <p className="summary-note">
             No saved scenarios yet. Run a scenario above to store it in your
@@ -273,6 +346,7 @@ export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
                   <th>Scenario</th>
                   <th>Delta</th>
                   <th>Saved</th>
+                  <th>Forecast context</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -310,11 +384,24 @@ export function WeatherScenario({ signedIn = false }: { signedIn?: boolean }) {
                       {number(item.difference, 1)}
                     </td>
                     <td>{sourceTime(item.created_at, true)}</td>
+                    <td>
+                      {item.context.target_time
+                        ? `${item.context.target_time} · +${item.context.horizon_hours}h · ${item.model_version}`
+                        : "Legacy scenario: context unavailable"}
+                    </td>
                     <td className="scenario-row-actions">
                       <button
                         type="button"
                         className="text-button"
+                        disabled={
+                          item.context.target_time !== context.target_time ||
+                          item.context.horizon_hours !==
+                            context.horizon_hours ||
+                          item.context.model_version !== context.model_version
+                        }
+                        title="Duplicate within the original forecast context"
                         onClick={() => {
+                          invalidateResult();
                           setValues(item.overrides);
                           setName(
                             `${item.name || `Scenario #${item.id}`} copy`,

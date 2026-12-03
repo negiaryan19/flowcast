@@ -793,17 +793,23 @@ button svg {
 }
 .breadcrumbs {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 13px;
   font-size: 0.8125rem;
   color: #9aa293;
 }
 .breadcrumbs strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
   color: #4d5846;
 }
 .topbar-actions {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 17px;
 }

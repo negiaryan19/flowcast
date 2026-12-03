@@ -2,16 +2,18 @@ import { useEffect, useState } from "react";
 
 import { loadSystemMonitoring } from "../api";
 import { modelName, number, sourceTime } from "../lib/format";
-import type { SystemMonitoring } from "../types";
+import type { ForecastIdentity, SystemMonitoring } from "../types";
 
-export function SystemHealth({ horizon }: { horizon: number }) {
+export function SystemHealth({ context }: { context: ForecastIdentity }) {
+  const horizon = context.horizon_hours;
   const [data, setData] = useState<SystemMonitoring | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
     setError("");
-    loadSystemMonitoring(horizon)
+    setData(null);
+    loadSystemMonitoring(context)
       .then((res) => active && setData(res))
       .catch(
         (reason) =>
@@ -25,7 +27,7 @@ export function SystemHealth({ horizon }: { horizon: number }) {
     return () => {
       active = false;
     };
-  }, [horizon]);
+  }, [horizon, context.target_time, context.model_version]);
 
   if (error) return <p className="scenario-error">{error}</p>;
   if (!data) return <p className="summary-note">Loading system health…</p>;
@@ -54,32 +56,43 @@ export function SystemHealth({ horizon }: { horizon: number }) {
         <div className="mini-stat-card">
           <span>Database backend</span>
           <strong>{data.database_backend.toUpperCase()}</strong>
-          <small>User-scoped persistence</small>
+          <small>
+            {!data.database.connected
+              ? "Connection unavailable"
+              : data.database.schema_ready
+                ? "Connected · schema ready"
+                : "Connected · migration required"}
+          </small>
         </div>
         <div className="mini-stat-card">
           <span>AI Copilot</span>
           <strong>{data.copilot_configured ? "Configured" : "Disabled"}</strong>
           <small>
             {data.copilot_configured
-              ? "Server key active"
+              ? "Key present; provider availability requires a successful request"
               : "Set GEMINI_API_KEY on server"}
           </small>
         </div>
         <div className="mini-stat-card">
-          <span>Error drift (Val → Test)</span>
+          <span>Observed replay MAE</span>
           <strong>
-            {drift.error_drift
-              ? `${drift.error_drift.delta_mae >= 0 ? "+" : ""}${drift.error_drift.delta_mae} veh/h`
-              : "—"}
+            {data.replay_window.metrics
+              ? `${data.replay_window.metrics.mae} veh/h`
+              : "Insufficient data"}
           </strong>
           <small>
-            Latest issue:{" "}
-            {data.latest_issue_time
-              ? sourceTime(data.latest_issue_time, true)
-              : "—"}
+            As of {sourceTime(data.replay_window.as_of, true)} ·{" "}
+            {data.replay_window.sample_count} matched observations ·{" "}
+            {data.replay_window.pending_observations} pending
           </small>
         </div>
       </div>
+      <p className="summary-note">
+        {data.replay_window.scope} Window:{" "}
+        {data.replay_window.window_start ?? "none"} to{" "}
+        {data.replay_window.window_end ?? "none"}. Minimum{" "}
+        {data.replay_window.minimum_samples} matched observations.
+      </p>
 
       <section className="panel">
         <div className="scenario-heading">
@@ -87,8 +100,11 @@ export function SystemHealth({ horizon }: { horizon: number }) {
             <span className="caps">HISTORICAL REPLAY DRIFT</span>
             <h3>Feature & prediction stability ({horizon}h artifact)</h3>
             <p>
-              {drift.disclaimer ??
-                "Compares chronological training and held-out test periods."}
+              {data.drift_scope} Training:{" "}
+              {data.evaluation_periods.train?.join(" to ") ?? "unavailable"} (
+              {data.sample_counts.train ?? 0} samples). Test:{" "}
+              {data.evaluation_periods.test?.join(" to ") ?? "unavailable"} (
+              {data.sample_counts.test ?? 0} samples).
             </p>
           </div>
           <span className="pill subtle">
