@@ -19,7 +19,9 @@ REGISTRATION = {
 @pytest.fixture
 def client(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(auth, "auth_store", auth.AccountStore(tmp_path / "accounts.sqlite3"))
-    monkeypatch.setattr(auth, "attempt_limiter", auth.AttemptLimiter())
+    monkeypatch.setattr(
+        auth, "attempt_limiter", auth.AttemptLimiter(backend=auth.auth_store.backend)
+    )
     monkeypatch.delenv("FLOWCAST_COOKIE_SECURE", raising=False)
     application = FastAPI()
     application.include_router(auth.router)
@@ -100,7 +102,9 @@ def test_validation_errors_never_echo_a_password(client: TestClient) -> None:
 
 
 def test_auth_attempts_are_throttled(client: TestClient, monkeypatch) -> None:
-    monkeypatch.setattr(auth, "attempt_limiter", auth.AttemptLimiter(limit=2))
+    monkeypatch.setattr(
+        auth, "attempt_limiter", auth.AttemptLimiter(limit=2, backend=auth.auth_store.backend)
+    )
     for _ in range(2):
         assert client.post("/api/v1/auth/login", json=REGISTRATION).status_code == 401
     blocked = client.post("/api/v1/auth/login", json=REGISTRATION)

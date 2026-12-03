@@ -42,13 +42,12 @@ CREATE TABLE IF NOT EXISTS scenario_logs (
     name TEXT NOT NULL DEFAULT '',
     model_version TEXT NOT NULL,
     overrides_json TEXT NOT NULL,
+    context_json TEXT NOT NULL DEFAULT '{}',
     baseline_prediction REAL NOT NULL,
     scenario_prediction REAL NOT NULL,
     difference REAL NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS scenario_logs_user_created_at_idx
-    ON scenario_logs(user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS alert_preferences (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     volume_threshold REAL NOT NULL DEFAULT 5000,
@@ -66,7 +65,27 @@ CREATE TABLE IF NOT EXISTS copilot_messages (
 );
 CREATE INDEX IF NOT EXISTS copilot_messages_user_idx
     ON copilot_messages(user_id, id DESC);
+CREATE TABLE IF NOT EXISTS rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL,
+    reset_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rate_limits_expiry ON rate_limits(reset_at);
 """
+
+REQUIRED_COLUMNS = {
+    "users": {"id", "name", "email", "salt", "password_hash", "created_at"},
+    "sessions": {"token_hash", "user_id", "expires_at"},
+    "scenario_logs": {
+        "id", "user_id", "name", "model_version", "overrides_json", "context_json",
+        "baseline_prediction", "scenario_prediction", "difference", "created_at",
+    },
+    "alert_preferences": {
+        "user_id", "volume_threshold", "uncertainty_width_threshold", "dismissed_ids_json",
+    },
+    "copilot_messages": {"id", "user_id", "role", "content", "tools_used_json", "created_at"},
+    "rate_limits": {"bucket_key", "attempts", "reset_at"},
+}
 
 
 class StorageUnavailableError(Exception):
@@ -171,6 +190,10 @@ class DatabaseBackend:
             self.path = Path(configured) if configured else DEFAULT_SQLITE_PATH
 
         self.backend_name = "postgres" if self.database_url else "sqlite"
+        # Remote schemas are changed only by an explicit migration command/opt-in.
+        self.auto_migrate = os.getenv(
+            "FLOWCAST_AUTO_MIGRATE", "false" if self.database_url else "true"
+        ).lower() == "true"
         self._schema_ready = False
         self._schema_lock = threading.Lock()
 
@@ -180,6 +203,9 @@ class DatabaseBackend:
         with self._schema_lock:
             if self._schema_ready:
                 return
+            # Transaction-scoped lock serializes concurrent worker migrations.
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(761982305)")
             for statement in _sql_statements(SCHEMA_PATH.read_text(encoding="utf-8")):
                 with conn.cursor() as cur:
                     cur.execute(statement)
@@ -187,7 +213,11 @@ class DatabaseBackend:
             self._schema_ready = True
 
     def _ensure_sqlite_schema(self, conn: sqlite3.Connection) -> None:
-        conn.executescript(SQLITE_SCHEMA)
+        if self._schema_ready:
+            return
+        # executescript commits implicitly: put the lock inside the script so
+        # schema introspection and legacy ALTERs share one cross-process lock.
+        conn.executescript("BEGIN IMMEDIATE;\n" + SQLITE_SCHEMA)
         cols = {row[1] for row in conn.execute("PRAGMA table_info(scenario_logs)").fetchall()}
         if "user_id" not in cols:
             conn.execute(
@@ -196,9 +226,64 @@ class DatabaseBackend:
             )
         if "name" not in cols:
             conn.execute("ALTER TABLE scenario_logs ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+        if "context_json" not in cols:
+            conn.execute(
+                "ALTER TABLE scenario_logs ADD COLUMN context_json TEXT NOT NULL DEFAULT '{}'"
+            )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS scenario_logs_user_created_at_idx "
+            "ON scenario_logs(user_id, created_at DESC)"
+        )
+        conn.commit()
+        self._schema_ready = True
+
+    def migrate(self) -> None:
+        """Explicit, idempotent migration for an owner-selected database."""
+        with self.session(migrate=True):
+            pass
+
+    def probe(self) -> dict[str, Any]:
+        """Read-only connectivity and schema probe; never creates tables/files."""
+        result = {"backend": self.backend_name, "connected": False, "schema_ready": False}
+        conn: Any = None
+        try:
+            if self.database_url:
+                kwargs = _postgres_connect_kwargs(self.database_url)
+                kwargs.update(connect_timeout=3)
+                conn = psycopg.connect(self.database_url, **kwargs)
+                db = DatabaseSession(conn, is_postgres=True)
+                db.execute("SET TRANSACTION READ ONLY")
+                db.fetchone("SELECT 1 AS reachable")
+                rows = db.fetchall(
+                    "SELECT table_name, column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema()"
+                )
+                columns: dict[str, set[str]] = {}
+                for row in rows:
+                    columns.setdefault(row["table_name"], set()).add(row["column_name"])
+            else:
+                conn = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
+                conn.execute("PRAGMA busy_timeout = 3000")
+                conn.execute("SELECT 1")
+                columns = {
+                    table: {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+                    for table in REQUIRED_COLUMNS
+                }
+            result["connected"] = True
+            missing = [
+                f"{table}.{column}" for table, expected in REQUIRED_COLUMNS.items()
+                for column in sorted(expected - columns.get(table, set()))
+            ]
+            result.update(schema_ready=not missing, missing_columns=missing)
+        except (psycopg.Error, sqlite3.Error, OSError):
+            result["detail"] = "Database connectivity could not be verified."
+        finally:
+            if conn is not None:
+                conn.close()
+        return result
 
     @contextmanager
-    def session(self) -> Iterator[DatabaseSession]:
+    def session(self, *, migrate: bool = False) -> Iterator[DatabaseSession]:
         if self.database_url is not None:
             try:
                 conn = psycopg.connect(
@@ -207,7 +292,8 @@ class DatabaseBackend:
             except psycopg.Error:
                 raise StorageUnavailableError("Database connection failed.") from None
             try:
-                self._ensure_postgres_schema(conn)
+                if migrate or self.auto_migrate:
+                    self._ensure_postgres_schema(conn)
                 yield DatabaseSession(conn, is_postgres=True)
                 conn.commit()
             except psycopg.errors.UniqueViolation:
@@ -220,15 +306,16 @@ class DatabaseBackend:
                 conn.close()
             return
 
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             conn_sqlite = sqlite3.connect(self.path, timeout=10)
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):
             raise StorageUnavailableError("Local database connection failed.") from None
         conn_sqlite.row_factory = sqlite3.Row
         try:
             conn_sqlite.execute("PRAGMA foreign_keys = ON")
-            self._ensure_sqlite_schema(conn_sqlite)
+            if migrate or self.auto_migrate:
+                self._ensure_sqlite_schema(conn_sqlite)
             yield DatabaseSession(conn_sqlite, is_postgres=False)
             conn_sqlite.commit()
         except sqlite3.IntegrityError as exc:
@@ -268,14 +355,15 @@ class ScenarioLogStore:
         scenario_prediction: float,
         difference: float,
         name: str = "",
-    ) -> None:
+        context: dict[str, Any] | None = None,
+    ) -> bool:
         if not self.enabled:
-            return
+            return False
         with self.backend.session() as db:
             db.execute(
                 "INSERT INTO scenario_logs "
                 "(user_id, name, model_version, overrides_json, baseline_prediction, "
-                "scenario_prediction, difference) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "scenario_prediction, difference, context_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     user_id,
                     name.strip()[:80],
@@ -284,8 +372,10 @@ class ScenarioLogStore:
                     baseline_prediction,
                     scenario_prediction,
                     difference,
+                    json.dumps(context or {}, sort_keys=True),
                 ),
             )
+        return True
 
     def recent(self, *, user_id: str, limit: int = 10) -> list[dict[str, Any]]:
         if not self.enabled:
@@ -293,7 +383,7 @@ class ScenarioLogStore:
         with self.backend.session() as db:
             rows = db.fetchall(
                 "SELECT id, name, model_version, overrides_json, baseline_prediction, "
-                "scenario_prediction, difference, created_at "
+                "scenario_prediction, difference, created_at, context_json "
                 "FROM scenario_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?",
                 (user_id, limit),
             )
@@ -310,6 +400,7 @@ class ScenarioLogStore:
                     "scenario_prediction": float(row["scenario_prediction"]),
                     "difference": float(row["difference"]),
                     "created_at": str(row["created_at"]),
+                    "context": dict(_decode_json(row["context_json"], {})),
                 }
             )
         return results

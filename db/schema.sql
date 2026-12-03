@@ -1,5 +1,6 @@
 -- FlowCast PostgreSQL / Supabase schema.
--- Safe to run repeatedly; FlowCast also applies this schema automatically on startup.
+-- Safe to run repeatedly with: python -m api.migrate
+-- PostgreSQL automatic migration is disabled unless explicitly opted in.
 
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS scenario_logs (
     name TEXT NOT NULL DEFAULT '',
     model_version TEXT NOT NULL,
     overrides_json JSONB NOT NULL,
+    context_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     baseline_prediction DOUBLE PRECISION NOT NULL,
     scenario_prediction DOUBLE PRECISION NOT NULL,
     difference DOUBLE PRECISION NOT NULL,
@@ -33,6 +35,8 @@ CREATE TABLE IF NOT EXISTS scenario_logs (
 ALTER TABLE scenario_logs ADD COLUMN IF NOT EXISTS user_id TEXT REFERENCES users(id) ON DELETE CASCADE;
 
 ALTER TABLE scenario_logs ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE scenario_logs ADD COLUMN IF NOT EXISTS context_json JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE INDEX IF NOT EXISTS scenario_logs_user_created_at_idx
     ON scenario_logs(user_id, created_at DESC);
@@ -56,3 +60,10 @@ CREATE TABLE IF NOT EXISTS copilot_messages (
 
 CREATE INDEX IF NOT EXISTS copilot_messages_user_idx
     ON copilot_messages(user_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL,
+    reset_at DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rate_limits_expiry ON rate_limits(reset_at);

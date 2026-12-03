@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
+import pickle
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,8 +15,11 @@ import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sklearn.ensemble import RandomForestRegressor
 
+from api.config import production_issues
 from api.copilot import (
     TOOL_DECLARATIONS,
     CopilotUnavailableError,
@@ -31,14 +36,25 @@ from api.db import (
 
 load_local_env()
 
-from api.auth import COOKIE_NAME, auth_store, check_origin  # noqa: E402
+from api.auth import (  # noqa: E402
+    COOKIE_NAME,
+    AttemptLimiter,
+    OriginProtectedRoute,
+    auth_store,
+    check_origin,
+)
 from api.auth import router as auth_router  # noqa: E402
-from ml.data import FEATURE_COLUMNS  # noqa: E402
+from ml.diagnostics import replay_monitoring  # noqa: E402
 from ml.explain import local_feature_contributions  # noqa: E402
-from ml.intervals import forecast_intervals  # noqa: E402
+from ml.forecast import (  # noqa: E402
+    ForecastSelectionError,
+    identity,
+    select_forecast,
+    validate_identity,
+)
 from ml.scenarios import scenario_distribution_warnings, weather_scenario_features  # noqa: E402
 from ml.shap_explain import ShapUnavailableError, explain_with_shap  # noqa: E402
-from ml.train import SUPPORTED_HORIZONS, artifact_path  # noqa: E402
+from ml.train import SUPPORTED_HORIZONS  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +92,8 @@ class ForecastResponse(BaseModel):
     model_name: str
     data_mode: str
     source: str
+    actual: float | None = None
+    absolute_error: float | None = None
     prediction_intervals: dict[str, dict[str, float]] = Field(default_factory=dict)
 
 
@@ -87,6 +105,9 @@ class FeatureContribution(BaseModel):
 
 
 class ForecastExplanation(BaseModel):
+    issue_time: str
+    target_time: str
+    model_version: str
     horizon_hours: int
     predicted_volume: float = Field(ge=0)
     contributions: list[FeatureContribution]
@@ -101,6 +122,9 @@ class ShapContribution(BaseModel):
 
 
 class ShapForecastExplanation(BaseModel):
+    issue_time: str
+    target_time: str
+    model_version: str
     horizon_hours: int
     base_value: float
     predicted_volume: float = Field(ge=0)
@@ -112,7 +136,12 @@ class ShapForecastExplanation(BaseModel):
 class WeatherScenarioRequest(BaseModel):
     """Counterfactual conditions for the next-hour forecast input."""
 
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     name: str | None = Field(default=None, max_length=80)
+    horizon: int = Field(default=1, strict=True)
+    target_time: str | None = None
+    issue_time: str | None = None
+    model_version: str | None = None
     temp: float | None = Field(default=None, ge=180, le=330)
     rain_1h: float | None = Field(default=None, ge=0, le=300)
     snow_1h: float | None = Field(default=None, ge=0, le=100)
@@ -124,6 +153,8 @@ class ScenarioRenameRequest(BaseModel):
 
 
 class WeatherScenarioResponse(BaseModel):
+    context: dict[str, Any]
+    saved: bool = False
     baseline_prediction: float = Field(ge=0)
     scenario_prediction: float = Field(ge=0)
     difference: float
@@ -135,6 +166,7 @@ class WeatherScenarioResponse(BaseModel):
 
 
 class ScenarioLogEntry(BaseModel):
+    context: dict[str, Any] = Field(default_factory=dict)
     id: int
     name: str = ""
     model_version: str
@@ -149,6 +181,12 @@ class HistoryPoint(BaseModel):
     timestamp: str
     actual: float = Field(ge=0)
     predicted: float = Field(ge=0)
+    issue_time: str
+    target_time: str
+    horizon_hours: int
+    model_version: str
+    absolute_error: float | None = None
+    prediction_intervals: dict[str, dict[str, float]] = Field(default_factory=dict)
 
 
 class AnomalySignal(BaseModel):
@@ -161,7 +199,8 @@ class AnomalySignal(BaseModel):
 class TrafficAnomaly(BaseModel):
     timestamp: str
     actual: float = Field(ge=0)
-    predicted: float = Field(ge=0)
+    predicted: float | None = Field(default=None, ge=0)
+    value_kind: str = "observed"
     is_anomaly: bool
     normality_score: float
     z_score: float | None = None
@@ -178,6 +217,8 @@ class TrafficAlert(BaseModel):
     detail: str
     timestamp: str
     read: bool = False
+    value_kind: str = "forecast"
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class TrafficAlertResponse(BaseModel):
@@ -185,6 +226,7 @@ class TrafficAlertResponse(BaseModel):
     alerts: list[TrafficAlert]
     unread_count: int = 0
     disclaimer: str
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class AlertPreferencesRequest(BaseModel):
@@ -199,12 +241,17 @@ class AlertAcknowledgeRequest(BaseModel):
 class CopilotChatRequest(BaseModel):
     question: str = Field(min_length=2, max_length=1000)
     horizon: int = 1
+    target_time: str | None = None
+    issue_time: str | None = None
+    model_version: str | None = None
 
 
 class CopilotChatResponse(BaseModel):
     answer: str
     tools_used: list[str]
     model: str
+    context: dict[str, Any]
+    evidence: list[dict[str, Any]]
 
 
 class TrafficPatternPoint(BaseModel):
@@ -226,14 +273,12 @@ class ModelStore:
     def path_for_horizon(self, horizon: int) -> Path:
         if horizon == 1:
             return self.path
-        return artifact_path(horizon)
+        return self.path.parent / f"traffic_volume_{horizon}h.joblib"
 
     def available_horizons(self) -> list[int]:
         """Expose only artifacts that have actually been generated locally."""
         return [
-            horizon
-            for horizon in SUPPORTED_HORIZONS
-            if self.path_for_horizon(horizon).is_file()
+            horizon for horizon in SUPPORTED_HORIZONS if self.path_for_horizon(horizon).is_file()
         ]
 
     def load(self, horizon: int = 1) -> None:
@@ -255,16 +300,25 @@ class ModelStore:
                 raise ValueError(
                     f"Model artifact horizon does not match requested horizon {horizon}"
                 )
+            # HTTP calls score one row. Per-tree thread dispatch costs more than
+            # prediction here; API workers already provide request concurrency.
+            # This is runtime-only: preserve the trained artifact byte-for-byte.
+            if isinstance(loaded.get("model"), RandomForestRegressor):
+                loaded["model"].n_jobs = 1
+            select_forecast(loaded)
             self.artifacts[horizon] = loaded
             if horizon == 1:
                 self.artifact = loaded
             self.error = None
             self.loaded_at = datetime.now(UTC).isoformat()
-        except (FileNotFoundError, OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, EOFError,
+                ImportError, AttributeError, pickle.UnpicklingError) as exc:
             self.artifacts.pop(horizon, None)
             if horizon == 1:
                 self.artifact = None
-            self.error = str(exc)
+            logger.warning("Forecast artifact unavailable for horizon %s (%s)",
+                           horizon, type(exc).__name__)
+            self.error = "Model artifact is missing, incompatible or invalid."
             self.loaded_at = None
 
     def require(self, horizon: int = 1) -> dict[str, Any]:
@@ -286,6 +340,9 @@ store = ModelStore()
 scenario_logs = ScenarioLogStore()
 alert_prefs = AlertPreferenceStore()
 copilot_chats = CopilotChatStore()
+copilot_limiter = AttemptLimiter(
+    limit=12, window=60, backend=auth_store.backend, scope="copilot"
+)
 
 
 def require_supported_horizon(horizon: int) -> None:
@@ -294,24 +351,50 @@ def require_supported_horizon(horizon: int) -> None:
         raise HTTPException(status_code=422, detail=f"horizon must be one of: {supported}")
 
 
+def selected_forecast(horizon: int, target_time: str | None = None) -> tuple[dict, dict]:
+    require_supported_horizon(horizon)
+    artifact = store.require(horizon)
+    try:
+        return artifact, select_forecast(artifact, target_time)
+    except ForecastSelectionError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     store.load()
+    if auth_store.backend.auto_migrate:
+        try:
+            auth_store.backend.migrate()
+        except StorageUnavailableError:
+            logger.warning("Account storage initialization failed; readiness is degraded.")
     yield
 
 
 app = FastAPI(
     title="FlowCast API",
     version="0.3.0",
-    description="Historical one-hour traffic-volume forecast demonstration.",
+    description="Historical traffic-volume forecasts for 1, 3, 6, 12 and 24 hours.",
     lifespan=lifespan,
 )
+app.router.route_class = OriginProtectedRoute
 
 app.include_router(auth_router)
 
+
+@app.exception_handler(StorageUnavailableError)
+async def unavailable_storage(_: Request, _error: StorageUnavailableError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Account storage is temporarily unavailable."},
+        headers={"Cache-Control": "no-store", "Retry-After": "5"},
+    )
+
 origins = [
     origin.strip()
-    for origin in os.getenv("FLOWCAST_ALLOW_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+    for origin in os.getenv(
+        "FLOWCAST_ALLOW_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
     if origin.strip()
 ]
 app.add_middleware(
@@ -326,12 +409,47 @@ app.add_middleware(
 @app.middleware("http")
 async def security_headers(request: Request, call_next) -> Response:
     """Apply safe defaults to API and documentation responses."""
-    response = await call_next(request)
+    if production_issues() and not request.url.path.startswith("/health"):
+        response = JSONResponse(
+            status_code=503, content={"detail": "Production configuration is not ready."}
+        )
+    else:
+        response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.get("/health/live")
+def liveness() -> dict[str, str]:
+    """Process-only liveness must not fail because an external dependency is down."""
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def readiness(response: Response) -> dict[str, Any]:
+    models = {}
+    for horizon in SUPPORTED_HORIZONS:
+        try:
+            artifact = store.require(horizon)
+            models[str(horizon)] = {"ready": True, "model_version": artifact["model_version"]}
+        except HTTPException:
+            models[str(horizon)] = {"ready": False}
+    database = auth_store.backend.probe()
+    configuration = production_issues()
+    ready = (all(model["ready"] for model in models.values())
+             and database["connected"] and database["schema_ready"] and not configuration)
+    response.status_code = 200 if ready else 503
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "status": "ready" if ready else "not_ready", "models": models,
+        "database": database, "configuration_issues": configuration,
+        "copilot_configured": copilot_configured(),
+    }
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -400,49 +518,30 @@ def model_metadata(horizon: int = 1) -> dict[str, Any]:
 
 
 @app.get("/api/v1/forecast/latest", response_model=ForecastResponse)
-def latest_forecast(horizon: int = 1) -> ForecastResponse:
-    require_supported_horizon(horizon)
-    artifact = store.require(horizon)
-    champion = artifact["champion"]
-    if artifact.get("model") is not None:
-        row = pd.DataFrame([artifact["latest_features"]], columns=FEATURE_COLUMNS)
-        prediction = float(artifact["model"].predict(row)[0])
-    else:
-        prediction = float(artifact["latest_baselines"][champion])
-
+def latest_forecast(horizon: int = 1, target_time: str | None = None) -> ForecastResponse:
+    artifact, selected = selected_forecast(horizon, target_time)
     return ForecastResponse(
         location=Location(**artifact["location"]),
-        issue_time=artifact["latest_issue_time"],
-        target_time=artifact["latest_target_time"],
-        horizon_hours=artifact["horizon_hours"],
-        predicted_volume=max(0.0, round(prediction, 1)),
-        units=artifact["units"],
-        model_version=artifact["model_version"],
-        model_name=champion,
-        data_mode=artifact["data_mode"],
         source=artifact["source"],
-        prediction_intervals=forecast_intervals(
-            max(0.0, round(prediction, 1)), artifact.get("prediction_intervals", {})
-        ),
+        **selected,
     )
 
 
 @app.get("/api/v1/forecast/explain", response_model=ForecastExplanation)
-def explain_latest_forecast(horizon: int = 1) -> ForecastExplanation:
+def explain_latest_forecast(
+    horizon: int = 1, target_time: str | None = None
+) -> ForecastExplanation:
     """Return transparent model sensitivity estimates for the current forecast input."""
-    require_supported_horizon(horizon)
-    artifact = store.require(horizon)
+    artifact, selected = selected_forecast(horizon, target_time)
     if artifact.get("model") is None or not artifact.get("feature_reference"):
         raise HTTPException(
             status_code=409,
-            detail="This model artifact does not include forecast explanations. Retrain the model.",
+            detail=f"Sensitivity unavailable: {artifact['champion']} baseline or missing inputs.",
         )
-    features = artifact["latest_features"]
-    model_input = pd.DataFrame([features], columns=FEATURE_COLUMNS)
-    prediction = float(artifact["model"].predict(model_input)[0])
+    features = selected["features"]
     return ForecastExplanation(
-        horizon_hours=horizon,
-        predicted_volume=max(0.0, round(prediction, 1)),
+        **identity(selected),
+        predicted_volume=selected["predicted_volume"],
         contributions=local_feature_contributions(
             artifact["model"], features, artifact["feature_reference"]
         )[:8],
@@ -455,23 +554,26 @@ def explain_latest_forecast(horizon: int = 1) -> ForecastExplanation:
 
 
 @app.get("/api/v1/forecast/explain/shap", response_model=ShapForecastExplanation)
-def explain_latest_forecast_with_shap(horizon: int = 1) -> ShapForecastExplanation:
+def explain_latest_forecast_with_shap(
+    horizon: int = 1, target_time: str | None = None
+) -> ShapForecastExplanation:
     """Return additive SHAP values for one supported model forecast."""
-    require_supported_horizon(horizon)
-    artifact = store.require(horizon)
+    artifact, selected = selected_forecast(horizon, target_time)
     if artifact.get("model") is None or not artifact.get("feature_reference"):
-        raise HTTPException(409, "This model artifact does not include SHAP-ready features.")
+        raise HTTPException(
+            409, f"SHAP is unavailable for the {artifact['champion']} baseline or this artifact."
+        )
     try:
         result = explain_with_shap(
-            artifact["model"], artifact["latest_features"], artifact["feature_reference"]
+            artifact["model"], selected["features"], artifact["feature_reference"]
         )
     except ShapUnavailableError as exc:
         raise HTTPException(503, str(exc)) from exc
     return ShapForecastExplanation(
-        horizon_hours=horizon,
+        **identity(selected),
         base_value=result["base_value"],
         predicted_volume=max(0.0, result["prediction"]),
-        contributions=result["contributions"][:10],
+        contributions=result["contributions"],
         summary=result.get("summary", ""),
         disclaimer="SHAP values explain this trained model's output; they do not prove causation.",
     )
@@ -509,26 +611,29 @@ def traffic_intelligence_summary() -> dict[str, Any]:
 
 
 @app.get("/api/v1/intelligence/anomalies", response_model=list[TrafficAnomaly])
-def recent_traffic_anomalies(limit: int = 24, horizon: int = 1) -> list[TrafficAnomaly]:
+def recent_traffic_anomalies(
+    limit: int = 24, horizon: int = 1, target_time: str | None = None
+) -> list[TrafficAnomaly]:
     """Return unusual held-out historical observations from the loaded artifact."""
     if not 1 <= limit <= 72:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 72")
     require_supported_horizon(horizon)
-    artifact = store.require(horizon)
+    artifact, selected = selected_forecast(horizon, target_time)
     history = artifact.get("history", [])
-    if not history or "anomaly" not in history[0]:
+    if not history or "timestamp" not in history[0].get("anomaly", {}):
         raise HTTPException(
             status_code=409,
             detail="This model artifact does not include anomaly scoring. Retrain the model.",
         )
     return [
         TrafficAnomaly(
-            timestamp=point["timestamp"],
-            actual=point["actual"],
-            predicted=point["predicted"],
             **point["anomaly"],
         )
-        for point in history[-limit:]
+        for point in [
+            p
+            for p in history
+            if p.get("anomaly", {}).get("timestamp", "") <= selected["issue_time"]
+        ][-limit:]
         if point["anomaly"]["is_anomaly"]
     ]
 
@@ -539,6 +644,7 @@ def intelligent_traffic_alerts(
     volume_threshold: float | None = None,
     uncertainty_width_threshold: float | None = None,
     horizon: int = 1,
+    target_time: str | None = None,
 ) -> TrafficAlertResponse:
     """Evaluate explainable advisory alerts from historical model outputs only."""
     require_supported_horizon(horizon)
@@ -560,18 +666,19 @@ def intelligent_traffic_alerts(
         if uncertainty_width_threshold is not None
         else prefs["uncertainty_width_threshold"]
     )
-    if resolved_volume < 0 or resolved_width <= 0:
+    if (
+        not math.isfinite(resolved_volume)
+        or not math.isfinite(resolved_width)
+        or resolved_volume < 0
+        or resolved_width <= 0
+    ):
         raise HTTPException(status_code=422, detail="Alert thresholds must be positive.")
 
-    artifact = store.require(horizon)
+    artifact, selected = selected_forecast(horizon, target_time)
     alerts: list[TrafficAlert] = []
     dismissed = set(prefs.get("dismissed_ids", []))
-    issue_time = artifact["latest_issue_time"]
-    if artifact.get("model") is not None:
-        latest_input = pd.DataFrame([artifact["latest_features"]], columns=FEATURE_COLUMNS)
-        prediction = max(0.0, float(artifact["model"].predict(latest_input)[0]))
-    else:
-        prediction = float(artifact["latest_baselines"][artifact["champion"]])
+    issue_time = selected["issue_time"]
+    prediction = selected["predicted_volume"]
     if prediction >= resolved_volume:
         alert_id = f"volume_threshold:{horizon}:{issue_time}"
         alerts.append(
@@ -588,7 +695,7 @@ def intelligent_traffic_alerts(
                 read=alert_id in dismissed,
             )
         )
-    intervals = forecast_intervals(prediction, artifact.get("prediction_intervals", {}))
+    intervals = selected["prediction_intervals"]
     interval_95 = intervals.get("95")
     if interval_95 and interval_95["upper"] - interval_95["lower"] >= resolved_width:
         alert_id = f"forecast_uncertainty:{horizon}:{issue_time}"
@@ -606,25 +713,28 @@ def intelligent_traffic_alerts(
                 read=alert_id in dismissed,
             )
         )
-    for point in artifact.get("history", [])[-1:]:
-        anomaly = point.get("anomaly", {})
-        if anomaly.get("is_anomaly"):
-            alert_id = f"traffic_anomaly:{horizon}:{point['timestamp']}"
-            alerts.append(
-                TrafficAlert(
-                    id=alert_id,
-                    kind="traffic_anomaly",
-                    severity=anomaly["severity"],
-                    title="Recent unusual traffic pattern",
-                    detail=(
-                        "The latest held-out historical input differs from the training operating "
-                        "envelope. This is a triage signal, not a confirmed incident."
-                    ),
-                    timestamp=point["timestamp"],
-                    read=alert_id in dismissed,
-                )
+    anomaly = selected.get("anomaly") or {}
+    if anomaly.get("is_anomaly") and anomaly.get("timestamp") == issue_time:
+        alert_id = f"traffic_anomaly:{horizon}:{issue_time}"
+        alerts.append(
+            TrafficAlert(
+                id=alert_id,
+                kind="traffic_anomaly",
+                severity=anomaly["severity"],
+                title="Observed unusual traffic pattern",
+                detail=(
+                    "The selected issue-time observation differs from the training operating "
+                    "envelope. This is a triage signal, not a confirmed incident."
+                ),
+                timestamp=issue_time,
+                value_kind="observed",
+                read=alert_id in dismissed,
             )
+        )
+    for alert in alerts:
+        alert.context = identity(selected)
     return TrafficAlertResponse(
+        context=identity(selected),
         evaluated_at=issue_time,
         alerts=alerts,
         unread_count=sum(1 for alert in alerts if not alert.read),
@@ -684,47 +794,61 @@ def acknowledge_alerts(request: Request, payload: AlertAcknowledgeRequest) -> di
 @app.post("/api/v1/scenarios/weather", response_model=WeatherScenarioResponse)
 def weather_scenario(request: Request, payload: WeatherScenarioRequest) -> WeatherScenarioResponse:
     """Score a bounded weather counterfactual using the loaded model artifact."""
-    artifact = store.require()
-    if artifact.get("model") is None:
-        raise HTTPException(
-            status_code=409,
-            detail="Weather scenarios require a trained regression model artifact.",
-        )
+    check_origin(request)
+    artifact, selected = selected_forecast(payload.horizon, payload.target_time)
+    for field in ("issue_time", "model_version"):
+        if getattr(payload, field) is not None and getattr(payload, field) != selected[field]:
+            raise HTTPException(409, "Forecast context changed. Refresh before simulating.")
 
-    overrides = payload.model_dump(exclude_none=True, exclude={"name"})
+    overrides = payload.model_dump(
+        exclude_none=True, include={"temp", "rain_1h", "snow_1h", "clouds_all"}
+    )
     if not overrides:
         raise HTTPException(status_code=422, detail="Provide at least one weather override.")
     try:
-        scenario_features = weather_scenario_features(artifact["latest_features"], overrides)
+        scenario_features = weather_scenario_features(selected["features"], overrides)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    baseline_input = pd.DataFrame([artifact["latest_features"]], columns=FEATURE_COLUMNS)
-    scenario_input = pd.DataFrame([scenario_features], columns=FEATURE_COLUMNS)
-    baseline = float(artifact["model"].predict(baseline_input)[0])
-    scenario = float(
-        artifact["model"].predict(scenario_input)[0]
+    scenario_input = pd.DataFrame([scenario_features], columns=artifact["feature_columns"])
+    baseline = selected["predicted_volume"]
+    scenario = (
+        float(artifact["model"].predict(scenario_input)[0])
+        if artifact.get("model") is not None
+        else baseline
     )
-    baseline = max(0.0, round(baseline, 1))
     scenario = max(0.0, round(scenario, 1))
     difference = round(scenario - baseline, 1)
-    warnings = scenario_distribution_warnings(overrides)
+    warnings = scenario_distribution_warnings(overrides, artifact.get("weather_training_support"))
+    if artifact.get("model") is None:
+        warnings.append(
+            f"The {artifact['champion']} baseline does not use weather; its estimate is unchanged."
+        )
+    saved = False
     user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
     if user:
         try:
-            scenario_logs.record(
-                user_id=user.id,
-                name=(payload.name or "").strip(),
-                model_version=artifact["model_version"],
-                overrides=overrides,
-                baseline_prediction=baseline,
-                scenario_prediction=scenario,
-                difference=difference,
+            saved = bool(
+                scenario_logs.record(
+                    user_id=user.id,
+                    name=(payload.name or "").strip(),
+                    model_version=artifact["model_version"],
+                    overrides=overrides,
+                    baseline_prediction=baseline,
+                    scenario_prediction=scenario,
+                    difference=difference,
+                    context=identity(selected),
+                )
             )
+            if not saved:
+                warnings.append("Scenario computed but storage is disabled; it has not been saved.")
         except StorageUnavailableError:
             logger.warning("Unable to persist weather scenario log; returning prediction anyway.")
+            warnings.append("Scenario computed but storage is unavailable; it has not been saved.")
 
     return WeatherScenarioResponse(
+        context=identity(selected),
+        saved=saved,
         baseline_prediction=baseline,
         scenario_prediction=scenario,
         difference=difference,
@@ -784,9 +908,9 @@ def delete_scenario(scenario_id: int, request: Request) -> dict[str, int]:
 
 
 @app.get("/api/v1/system/monitoring")
-def system_monitoring(horizon: int = 1) -> dict[str, Any]:
+def system_monitoring(horizon: int = 1, target_time: str | None = None) -> dict[str, Any]:
     require_supported_horizon(horizon)
-    artifact = store.require(horizon)
+    artifact, selected = selected_forecast(horizon, target_time)
     model_file = store.path_for_horizon(horizon)
     size_kb = (
         round(model_file.stat().st_size / 1024, 2)
@@ -796,6 +920,7 @@ def system_monitoring(horizon: int = 1) -> dict[str, Any]:
     return {
         "service_version": "0.3.0",
         "database_backend": auth_store.backend_name,
+        "database": auth_store.backend.probe(),
         "copilot_configured": copilot_configured(),
         "horizon_hours": horizon,
         "available_horizons": store.available_horizons(),
@@ -806,6 +931,11 @@ def system_monitoring(horizon: int = 1) -> dict[str, Any]:
         "latest_issue_time": artifact.get("latest_issue_time"),
         "monitoring": artifact.get("monitoring", {}),
         "evaluation": artifact.get("evaluation", {}),
+        "context": identity(selected),
+        "replay_window": replay_monitoring(artifact, selected),
+        "drift_scope": "Full training vs held-out test retrospective; not measured as of replay.",
+        "evaluation_periods": artifact.get("evaluation_periods", {}),
+        "sample_counts": artifact.get("row_counts", {}),
     }
 
 
@@ -816,7 +946,7 @@ def get_copilot_status() -> dict[str, Any]:
         "provider": "gemini",
         "tools": [tool["name"] for tool in TOOL_DECLARATIONS],
         "detail": (
-            "AI Copilot is ready with grounded read-only FlowCast tools."
+            "Provider key is configured. A successful grounded request verifies availability."
             if copilot_configured()
             else "Set GEMINI_API_KEY on the server to enable AI Copilot answers."
         ),
@@ -853,14 +983,38 @@ def clear_copilot_history(request: Request) -> dict[str, str]:
 def copilot_chat(request: Request, payload: CopilotChatRequest) -> CopilotChatResponse:
     check_origin(request)
     require_supported_horizon(payload.horizon)
-    user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
-    history = copilot_chats.list_recent(user_id=user.id, limit=6) if user else []
+    if not copilot_configured():
+        raise HTTPException(
+            503, "AI Copilot is disabled because GEMINI_API_KEY is not configured on the server."
+        )
+    copilot_limiter.check(request.client.host if request.client else "unknown")
+    _, selected = selected_forecast(payload.horizon, payload.target_time)
+    for field in ("issue_time", "model_version"):
+        if getattr(payload, field) is not None and getattr(payload, field) != selected[field]:
+            raise HTTPException(409, "Active forecast changed. Refresh the workspace.")
     try:
+        user = auth_store.current_user(request.cookies.get(COOKIE_NAME))
+        history = copilot_chats.list_recent(user_id=user.id, limit=6) if user else []
         result = answer_question(
-            payload.question, store, history=history, horizon=payload.horizon
+            payload.question,
+            store,
+            history=history,
+            horizon=payload.horizon,
+            target_time=selected["target_time"],
+            context=identity(selected),
+            scenario_reader=(lambda limit: scenario_logs.recent(user_id=user.id, limit=limit))
+            if user
+            else None,
+            alert_reader=lambda: intelligent_traffic_alerts(
+                request, horizon=payload.horizon, target_time=selected["target_time"]
+            ).model_dump(),
         )
     except CopilotUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except StorageUnavailableError as exc:
+        raise HTTPException(
+            503, "Copilot account storage is unavailable. The dashboard remains available."
+        ) from exc
     if user:
         try:
             copilot_chats.append(user_id=user.id, role="user", content=payload.question.strip())
@@ -881,4 +1035,37 @@ def history(limit: int = 48, horizon: int = 1) -> list[HistoryPoint]:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 72")
     require_supported_horizon(horizon)
     artifact = store.require(horizon)
-    return [HistoryPoint(**point) for point in artifact["history"][-limit:]]
+    result = []
+    for point in artifact["history"][-limit:]:
+        if all(
+            key in point
+            for key in (
+                "issue_time",
+                "target_time",
+                "horizon_hours",
+                "model_version",
+                "prediction_intervals",
+            )
+        ):
+            try:
+                validate_identity(point, artifact)
+            except ForecastSelectionError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            result.append(
+                HistoryPoint(
+                    **point, absolute_error=round(abs(point["actual"] - point["predicted"]), 1)
+                )
+            )
+            continue
+        _, selected = selected_forecast(horizon, point["timestamp"])
+        result.append(
+            HistoryPoint(
+                **identity(selected),
+                timestamp=selected["target_time"],
+                actual=selected["actual"],
+                predicted=selected["predicted_volume"],
+                absolute_error=selected["absolute_error"],
+                prediction_intervals=selected["prediction_intervals"],
+            )
+        )
+    return result
