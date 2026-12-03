@@ -1,23 +1,23 @@
 # Development state
 
-Updated: 2 December 2026
+Verified 3 December 2026 IST on branch `codex/readiness-2026-12-03` synced with `origin/main` (`6145a16`). Branch commits are pushed to `origin` without force-pushing, merging into `main`, or deploying.
 
-## Complete and verified
+## Verified now
 
-- **Multi-horizon ML engine (`+1h`, `+3h`, `+6h`, `+12h`, `+24h`)**: Horizon-specific artifacts trained (`artifacts/traffic_volume_{1,3,6,12,24}h.joblib`, ~23 MB total) with strict issue-time feature engineering and anti-leakage tests (`tests/test_data.py`, `tests/test_diagnostics.py`).
-- **Model benchmarking & selection**: Reproducible comparison across Persistence, Weekly Seasonal, Linear Regression, Ridge, Random Forest, and HistGradientBoosting with MAE, RMSE, MSE, R², WAPE, training time, inference latency, and artifact size (`MODEL_CARD.md`).
-- **Split-conformal prediction intervals (`80%`, `90%`, `95%`)**: Validated calibration with non-negative bounds and interactive confidence-level switching (`TrafficChart` + `App`).
-- **Explainable AI (`ml/shap_explain.py`, `ml/explain.py`)**: Fast path-dependent `shap.TreeExplainer` with verified prediction additivity (`base_value + sum(shap_values) == model.predict`), human-readable associations summary, permutation importance, and single-feature sensitivity mode.
-- **Residual diagnostics & historical drift (`ml/diagnostics.py`)**: Diurnal hourly/weekday error slices, volume regime & holiday breakdown, worst test predictions, and PSI / Z-shift `historical_replay` monitoring exposed in the System Health UI.
-- **Traffic intelligence, anomaly detection & alerts**: Observed weekday/hour pattern stats, dual Isolation Forest + trailing Z-score anomaly flagging, and user-scoped persisted alert threshold preferences & acknowledgments (`alert_preferences`).
-- **Counterfactual weather scenarios (`ml/scenarios.py`)**: Bounded inputs, out-of-distribution warnings against I-94 historical covariates, and authenticated scenario CRUD (`save`, `rename`, `duplicate`, `delete`, CSV export).
-- **Grounded AI Copilot (`api/copilot.py`)**: 9-tool read-only Gemini REST API function-calling assistant with user chat history (`copilot_messages`) and honest `503` behavior when `GEMINI_API_KEY` is unset.
-- **PostgreSQL / Supabase & Docker readiness**: Verified live Supabase PostgreSQL schema (`users`, `sessions`, `scenario_logs`, `alert_preferences`, `copilot_messages`), idempotent column upgrades (`db/schema.sql`), `COPY db ./db` in `Dockerfile`, `vercel.json` SPA config, and `FLOWCAST_COOKIE_SAMESITE` support in `api/auth.py`.
-- **Verification**: Backend (`ruff check`, `pytest`), frontend (`format:check`, `tsc -b`, `vite build`, `npm audit`), and Playwright browser E2E (`frontend/e2e/flowcast.spec.ts`) passing.
+- Five Random Forest champions preserved (`0.5.0-h1/h3/h6/h12/h24`); strict target-availability purging with 70% train / 7.5% validation / 7.5% calibration / 15% test; target-timestamp aggregation in `model_diagnostics` and `segment_error_analysis`, plus empirical subgroup interval coverage audit in `ml/intervals.py`.
+- Same-row forecast, observed value, error, interval, SHAP, alerts, monitoring and scenarios, identified by issue time, target time, horizon and model version.
+- Pre-body `Origin` validation (`OriginProtectedRoute` / `RedactedValidationRoute`) across all ten protected state-changing endpoints before JSON validation or database writes.
+- Clean-context `Dockerfile` + `.dockerignore` training all five artifacts inside the container while honoring runtime `${PORT:-8000}` and preserving `render.yaml`.
+- Tool-grounded Gemini integration with typed bounded arguments, context and account checks, successful evidence required, and server-rendered factual answers. Eleven read-only tools; live provider transport remains unverified.
+- Independent 80/90/95% interval calibration, training-fitted anomaly reference, observed/forecast alert distinctions, and as-of monitoring windows.
+- 158 backend tests (`150` standard + `5` real-artifact + `3` local Docker PostgreSQL 17 integration tests); 1 frontend config test + 19 Playwright checks; `npm audit`, Ruff, formatting, TypeScript, production build, and clean-context Docker smoke test pass.
 
-## External / manual deployment prerequisites
+Use [the mentor report](MENTOR_REVIEW_REPORT.md), [model card](MODEL_CARD.md), [evaluation snapshot](docs/evaluation-2026-12-02.json) and [testing guide](docs/TESTING.md) for measured evidence and exact reproduction commands.
 
-- Host the FastAPI backend (`Dockerfile`) on Cloud Run, Render, Railway, or Fly.io with managed PostgreSQL (`DATABASE_URL`), `FLOWCAST_ALLOW_ORIGINS`, `FLOWCAST_COOKIE_SECURE=true`, and optional `GEMINI_API_KEY`.
-- Deploy `frontend/` on Vercel with `VITE_API_URL` pointing to the hosted API (plus `FLOWCAST_COOKIE_SAMESITE=none` on cross-domain API) or via Vercel same-origin rewrites.
-- Configure any local/CI review credentials if using third-party git commit hooks (`lrc` / Hexmos LiveReview).
-- Live traffic, travel-time, speed congestion, and collision-risk claims remain unsupported without additional datasets.
+## Preserved and external
+
+The existing FastAPI/React/MapLibre architecture and historical/simulated UI labels are retained. Generated models/data/metrics remain local ignored outputs. The pre-existing `reports/axontra-2026-12-01/` directory is unrelated and excluded from commits.
+
+No live Gemini execution, managed cloud PostgreSQL migration, Render/Vercel public deployment, load test, or penetration assessment was performed. Standard and E2E suites use isolated SQLite and disable dotenv to prevent production credential access, while PostgreSQL integration tests target a disposable local `postgres:17-alpine` container.
+
+The original brief's congestion, travel-time and accident-risk outputs and any live-data claims remain unsupported without matched datasets. Seek mentor acceptance of the historical volume core. See [manual tasks](docs/MANUAL_TASKS.md).

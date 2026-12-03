@@ -1,0 +1,982 @@
+{
+  "review_date_ist": "2026-12-02",
+  "dataset_sha256": "749c90d720360a4215bb15345526073c079ba4cc95e3fa558796d083f85fce9e",
+  "evaluation_policy": "70% train / 7.5% validation / 7.5% calibration / 15% test; purge targets at or after the next partition issue start",
+  "reports": [
+    {
+      "horizon_hours": 1,
+      "model_version": "0.5.0-h1",
+      "champion": "random_forest",
+      "generated_at": "2026-12-02T18:28:20.241543+00:00",
+      "source_period": {
+        "start": "2012-10-02 09:00:00",
+        "end": "2018-09-30 23:00:00"
+      },
+      "rows": {
+        "raw": 48204,
+        "hourly": 52551,
+        "prepared": 27519,
+        "train": 19262,
+        "validation": 2063,
+        "calibration": 2063,
+        "test": 4128,
+        "purged": 3
+      },
+      "periods": {
+        "train": [
+          "2012-10-12 14:00:00",
+          "2017-09-30 13:00:00"
+        ],
+        "validation": [
+          "2017-09-30 15:00:00",
+          "2018-01-01 13:00:00"
+        ],
+        "calibration": [
+          "2018-01-01 15:00:00",
+          "2018-04-07 01:00:00"
+        ],
+        "test": [
+          "2018-04-07 03:00:00",
+          "2018-09-30 22:00:00"
+        ]
+      },
+      "target_periods": {
+        "train": [
+          "2012-10-12 15:00:00",
+          "2017-09-30 14:00:00"
+        ],
+        "validation": [
+          "2017-09-30 16:00:00",
+          "2018-01-01 14:00:00"
+        ],
+        "calibration": [
+          "2018-01-01 16:00:00",
+          "2018-04-07 02:00:00"
+        ],
+        "test": [
+          "2018-04-07 04:00:00",
+          "2018-09-30 23:00:00"
+        ]
+      },
+      "validation": {
+        "persistence": {
+          "mae": 588.05,
+          "rmse": 822.18,
+          "mse": 675983.75,
+          "r2": 0.8273,
+          "wape": 17.73
+        },
+        "seasonal": {
+          "mae": 361.87,
+          "rmse": 701.95,
+          "mse": 492727.63,
+          "r2": 0.8741,
+          "wape": 10.91
+        },
+        "linear_regression": {
+          "mae": 457.26,
+          "rmse": 616.28,
+          "mse": 379801.85,
+          "r2": 0.903,
+          "wape": 13.78,
+          "training_seconds": 0.0024,
+          "inference_ms": 0.257,
+          "artifact_kb": 0.92
+        },
+        "ridge": {
+          "mae": 457.09,
+          "rmse": 616.21,
+          "mse": 379720.28,
+          "r2": 0.903,
+          "wape": 13.78,
+          "training_seconds": 0.001,
+          "inference_ms": 0.22,
+          "artifact_kb": 0.76
+        },
+        "random_forest": {
+          "mae": 163.06,
+          "rmse": 256.01,
+          "mse": 65543.62,
+          "r2": 0.9833,
+          "wape": 4.92,
+          "training_seconds": 1.3573,
+          "inference_ms": 12.6715,
+          "artifact_kb": 5709.77
+        },
+        "gradient_boosting": {
+          "mae": 164.27,
+          "rmse": 257.6,
+          "mse": 66356.25,
+          "r2": 0.983,
+          "wape": 4.95,
+          "training_seconds": 0.2893,
+          "inference_ms": 5.4251,
+          "artifact_kb": 328.17
+        }
+      },
+      "test": {
+        "persistence": {
+          "mae": 587.6,
+          "rmse": 816.6,
+          "mse": 666829.81,
+          "r2": 0.8297,
+          "wape": 17.49
+        },
+        "seasonal": {
+          "mae": 297.79,
+          "rmse": 618.26,
+          "mse": 382251.28,
+          "r2": 0.9024,
+          "wape": 8.86
+        },
+        "linear_regression": {
+          "mae": 445.21,
+          "rmse": 588.16,
+          "mse": 345935.15,
+          "r2": 0.9117,
+          "wape": 13.25,
+          "inference_ms": 0.3389
+        },
+        "ridge": {
+          "mae": 445.12,
+          "rmse": 588.24,
+          "mse": 346020.71,
+          "r2": 0.9116,
+          "wape": 13.25,
+          "inference_ms": 0.2262
+        },
+        "random_forest": {
+          "mae": 135.71,
+          "rmse": 208.65,
+          "mse": 43536.06,
+          "r2": 0.9889,
+          "wape": 4.04,
+          "inference_ms": 13.7355
+        },
+        "gradient_boosting": {
+          "mae": 135.51,
+          "rmse": 206.28,
+          "mse": 42553.08,
+          "r2": 0.9891,
+          "wape": 4.03,
+          "inference_ms": 9.3308
+        },
+        "champion": {
+          "mae": 135.71,
+          "rmse": 208.65,
+          "mse": 43536.06,
+          "r2": 0.9889,
+          "wape": 4.04
+        }
+      },
+      "prediction_intervals": {
+        "80": {
+          "level": 0.8,
+          "quantile": 270.8096391365134,
+          "calibration_count": 2063,
+          "test_count": 4128,
+          "test_coverage": 87.26,
+          "mean_width": 541.49
+        },
+        "90": {
+          "level": 0.9,
+          "quantile": 387.2111046245409,
+          "calibration_count": 2063,
+          "test_count": 4128,
+          "test_coverage": 94.69,
+          "mean_width": 770.23
+        },
+        "95": {
+          "level": 0.95,
+          "quantile": 530.6453599872348,
+          "calibration_count": 2063,
+          "test_count": 4128,
+          "test_coverage": 97.77,
+          "mean_width": 1042.67
+        }
+      },
+      "weather_input_policy": "Issue-time observed weather; past-only fill up to 3 hours",
+      "artifact_size_kb": 6031.41
+    },
+    {
+      "horizon_hours": 3,
+      "model_version": "0.5.0-h3",
+      "champion": "random_forest",
+      "generated_at": "2026-12-02T18:28:24.139389+00:00",
+      "source_period": {
+        "start": "2012-10-02 09:00:00",
+        "end": "2018-09-30 23:00:00"
+      },
+      "rows": {
+        "raw": 48204,
+        "hourly": 52551,
+        "prepared": 27469,
+        "train": 19225,
+        "validation": 2057,
+        "calibration": 2057,
+        "test": 4121,
+        "purged": 9
+      },
+      "periods": {
+        "train": [
+          "2012-10-12 14:00:00",
+          "2017-09-30 12:00:00"
+        ],
+        "validation": [
+          "2017-09-30 16:00:00",
+          "2018-01-01 12:00:00"
+        ],
+        "calibration": [
+          "2018-01-01 16:00:00",
+          "2018-04-07 00:00:00"
+        ],
+        "test": [
+          "2018-04-07 04:00:00",
+          "2018-09-30 20:00:00"
+        ]
+      },
+      "target_periods": {
+        "train": [
+          "2012-10-12 17:00:00",
+          "2017-09-30 15:00:00"
+        ],
+        "validation": [
+          "2017-09-30 19:00:00",
+          "2018-01-01 15:00:00"
+        ],
+        "calibration": [
+          "2018-01-01 19:00:00",
+          "2018-04-07 03:00:00"
+        ],
+        "test": [
+          "2018-04-07 07:00:00",
+          "2018-09-30 23:00:00"
+        ]
+      },
+      "validation": {
+        "persistence": {
+          "mae": 1477.11,
+          "rmse": 1940.2,
+          "mse": 3764361.92,
+          "r2": 0.0434,
+          "wape": 44.6
+        },
+        "seasonal": {
+          "mae": 362.26,
+          "rmse": 702.85,
+          "mse": 493992.92,
+          "r2": 0.8745,
+          "wape": 10.94
+        },
+        "linear_regression": {
+          "mae": 783.53,
+          "rmse": 1047.91,
+          "mse": 1098119.17,
+          "r2": 0.721,
+          "wape": 23.66,
+          "training_seconds": 0.0023,
+          "inference_ms": 0.2417,
+          "artifact_kb": 0.92
+        },
+        "ridge": {
+          "mae": 783.41,
+          "rmse": 1047.94,
+          "mse": 1098177.11,
+          "r2": 0.7209,
+          "wape": 23.65,
+          "training_seconds": 0.001,
+          "inference_ms": 0.2062,
+          "artifact_kb": 0.76
+        },
+        "random_forest": {
+          "mae": 219.73,
+          "rmse": 380.23,
+          "mse": 144577.09,
+          "r2": 0.9633,
+          "wape": 6.63,
+          "training_seconds": 0.9951,
+          "inference_ms": 12.3174,
+          "artifact_kb": 5301.27
+        },
+        "gradient_boosting": {
+          "mae": 229.57,
+          "rmse": 380.3,
+          "mse": 144630.89,
+          "r2": 0.9632,
+          "wape": 6.93,
+          "training_seconds": 0.2891,
+          "inference_ms": 5.3763,
+          "artifact_kb": 324.67
+        }
+      },
+      "test": {
+        "persistence": {
+          "mae": 1504.31,
+          "rmse": 1966.52,
+          "mse": 3867217.43,
+          "r2": 0.0136,
+          "wape": 44.8
+        },
+        "seasonal": {
+          "mae": 298.07,
+          "rmse": 618.76,
+          "mse": 382863.21,
+          "r2": 0.9023,
+          "wape": 8.88
+        },
+        "linear_regression": {
+          "mae": 763.83,
+          "rmse": 1005.82,
+          "mse": 1011680.81,
+          "r2": 0.7419,
+          "wape": 22.75,
+          "inference_ms": 0.3254
+        },
+        "ridge": {
+          "mae": 763.99,
+          "rmse": 1006.15,
+          "mse": 1012343.61,
+          "r2": 0.7418,
+          "wape": 22.75,
+          "inference_ms": 0.2193
+        },
+        "random_forest": {
+          "mae": 172.52,
+          "rmse": 278.12,
+          "mse": 77350.97,
+          "r2": 0.9803,
+          "wape": 5.14,
+          "inference_ms": 14.5236
+        },
+        "gradient_boosting": {
+          "mae": 176.7,
+          "rmse": 279.34,
+          "mse": 78029.32,
+          "r2": 0.9801,
+          "wape": 5.26,
+          "inference_ms": 8.9369
+        },
+        "champion": {
+          "mae": 172.52,
+          "rmse": 278.12,
+          "mse": 77350.97,
+          "r2": 0.9803,
+          "wape": 5.14
+        }
+      },
+      "prediction_intervals": {
+        "80": {
+          "level": 0.8,
+          "quantile": 331.13302803280203,
+          "calibration_count": 2057,
+          "test_count": 4121,
+          "test_coverage": 86.68,
+          "mean_width": 661.57
+        },
+        "90": {
+          "level": 0.9,
+          "quantile": 551.7925170385488,
+          "calibration_count": 2057,
+          "test_count": 4121,
+          "test_coverage": 96.41,
+          "mean_width": 1084.02
+        },
+        "95": {
+          "level": 0.95,
+          "quantile": 814.5036687271058,
+          "calibration_count": 2057,
+          "test_count": 4121,
+          "test_coverage": 98.59,
+          "mean_width": 1572.76
+        }
+      },
+      "weather_input_policy": "Issue-time observed weather; past-only fill up to 3 hours",
+      "artifact_size_kb": 5612.25
+    },
+    {
+      "horizon_hours": 6,
+      "model_version": "0.5.0-h6",
+      "champion": "random_forest",
+      "generated_at": "2026-12-02T18:28:26.584731+00:00",
+      "source_period": {
+        "start": "2012-10-02 09:00:00",
+        "end": "2018-09-30 23:00:00"
+      },
+      "rows": {
+        "raw": 48204,
+        "hourly": 52551,
+        "prepared": 27393,
+        "train": 19169,
+        "validation": 2048,
+        "calibration": 2049,
+        "test": 4109,
+        "purged": 18
+      },
+      "periods": {
+        "train": [
+          "2012-10-12 17:00:00",
+          "2017-09-30 23:00:00"
+        ],
+        "validation": [
+          "2017-10-01 06:00:00",
+          "2018-01-01 17:00:00"
+        ],
+        "calibration": [
+          "2018-01-02 00:00:00",
+          "2018-04-07 06:00:00"
+        ],
+        "test": [
+          "2018-04-07 13:00:00",
+          "2018-09-30 17:00:00"
+        ]
+      },
+      "target_periods": {
+        "train": [
+          "2012-10-12 23:00:00",
+          "2017-10-01 05:00:00"
+        ],
+        "validation": [
+          "2017-10-01 12:00:00",
+          "2018-01-01 23:00:00"
+        ],
+        "calibration": [
+          "2018-01-02 06:00:00",
+          "2018-04-07 12:00:00"
+        ],
+        "test": [
+          "2018-04-07 19:00:00",
+          "2018-09-30 23:00:00"
+        ]
+      },
+      "validation": {
+        "persistence": {
+          "mae": 2397.24,
+          "rmse": 2839.08,
+          "mse": 8060397.31,
+          "r2": -1.0498,
+          "wape": 72.39
+        },
+        "seasonal": {
+          "mae": 362.51,
+          "rmse": 702.64,
+          "mse": 493703.57,
+          "r2": 0.8745,
+          "wape": 10.95
+        },
+        "linear_regression": {
+          "mae": 809.81,
+          "rmse": 1079.66,
+          "mse": 1165667.59,
+          "r2": 0.7036,
+          "wape": 24.45,
+          "training_seconds": 0.0021,
+          "inference_ms": 0.2248,
+          "artifact_kb": 0.92
+        },
+        "ridge": {
+          "mae": 809.93,
+          "rmse": 1079.67,
+          "mse": 1165686.12,
+          "r2": 0.7036,
+          "wape": 24.46,
+          "training_seconds": 0.0009,
+          "inference_ms": 0.221,
+          "artifact_kb": 0.76
+        },
+        "random_forest": {
+          "mae": 250.15,
+          "rmse": 436.44,
+          "mse": 190480.38,
+          "r2": 0.9516,
+          "wape": 7.55,
+          "training_seconds": 0.9114,
+          "inference_ms": 13.9643,
+          "artifact_kb": 5232.62
+        },
+        "gradient_boosting": {
+          "mae": 259.39,
+          "rmse": 443.79,
+          "mse": 196945.55,
+          "r2": 0.9499,
+          "wape": 7.83,
+          "training_seconds": 0.2834,
+          "inference_ms": 5.3356,
+          "artifact_kb": 324.13
+        }
+      },
+      "test": {
+        "persistence": {
+          "mae": 2407.42,
+          "rmse": 2862.49,
+          "mse": 8193823.32,
+          "r2": -1.0874,
+          "wape": 71.83
+        },
+        "seasonal": {
+          "mae": 296.47,
+          "rmse": 617.99,
+          "mse": 381912.22,
+          "r2": 0.9027,
+          "wape": 8.85
+        },
+        "linear_regression": {
+          "mae": 780.19,
+          "rmse": 1037.99,
+          "mse": 1077424.49,
+          "r2": 0.7255,
+          "wape": 23.28,
+          "inference_ms": 0.3184
+        },
+        "ridge": {
+          "mae": 780.37,
+          "rmse": 1038.15,
+          "mse": 1077758.31,
+          "r2": 0.7254,
+          "wape": 23.28,
+          "inference_ms": 0.223
+        },
+        "random_forest": {
+          "mae": 189.48,
+          "rmse": 315.76,
+          "mse": 99707.51,
+          "r2": 0.9746,
+          "wape": 5.65,
+          "inference_ms": 13.7373
+        },
+        "gradient_boosting": {
+          "mae": 197.81,
+          "rmse": 324.87,
+          "mse": 105543,
+          "r2": 0.9731,
+          "wape": 5.9,
+          "inference_ms": 8.4979
+        },
+        "champion": {
+          "mae": 189.48,
+          "rmse": 315.76,
+          "mse": 99707.51,
+          "r2": 0.9746,
+          "wape": 5.65
+        }
+      },
+      "prediction_intervals": {
+        "80": {
+          "level": 0.8,
+          "quantile": 360.8127599098309,
+          "calibration_count": 2049,
+          "test_count": 4109,
+          "test_coverage": 87.1,
+          "mean_width": 720.29
+        },
+        "90": {
+          "level": 0.9,
+          "quantile": 643.2936562569357,
+          "calibration_count": 2049,
+          "test_count": 4109,
+          "test_coverage": 96.57,
+          "mean_width": 1256.95
+        },
+        "95": {
+          "level": 0.95,
+          "quantile": 964.2068334443325,
+          "calibration_count": 2049,
+          "test_count": 4109,
+          "test_coverage": 98.61,
+          "mean_width": 1844.36
+        }
+      },
+      "weather_input_policy": "Issue-time observed weather; past-only fill up to 3 hours",
+      "artifact_size_kb": 5546.58
+    },
+    {
+      "horizon_hours": 12,
+      "model_version": "0.5.0-h12",
+      "champion": "random_forest",
+      "generated_at": "2026-12-02T18:28:28.910074+00:00",
+      "source_period": {
+        "start": "2012-10-02 09:00:00",
+        "end": "2018-09-30 23:00:00"
+      },
+      "rows": {
+        "raw": 48204,
+        "hourly": 52551,
+        "prepared": 27301,
+        "train": 19098,
+        "validation": 2036,
+        "calibration": 2035,
+        "test": 4096,
+        "purged": 36
+      },
+      "periods": {
+        "train": [
+          "2012-10-12 14:00:00",
+          "2017-10-01 14:00:00"
+        ],
+        "validation": [
+          "2017-10-02 03:00:00",
+          "2018-01-02 02:00:00"
+        ],
+        "calibration": [
+          "2018-01-02 15:00:00",
+          "2018-04-07 07:00:00"
+        ],
+        "test": [
+          "2018-04-07 20:00:00",
+          "2018-09-30 11:00:00"
+        ]
+      },
+      "target_periods": {
+        "train": [
+          "2012-10-13 02:00:00",
+          "2017-10-02 02:00:00"
+        ],
+        "validation": [
+          "2017-10-02 15:00:00",
+          "2018-01-02 14:00:00"
+        ],
+        "calibration": [
+          "2018-01-03 03:00:00",
+          "2018-04-07 19:00:00"
+        ],
+        "test": [
+          "2018-04-08 08:00:00",
+          "2018-09-30 23:00:00"
+        ]
+      },
+      "validation": {
+        "persistence": {
+          "mae": 3255.52,
+          "rmse": 3579.92,
+          "mse": 12815800.75,
+          "r2": -2.2584,
+          "wape": 98.38
+        },
+        "seasonal": {
+          "mae": 368.28,
+          "rmse": 709.38,
+          "mse": 503226.16,
+          "r2": 0.8721,
+          "wape": 11.13
+        },
+        "linear_regression": {
+          "mae": 839.74,
+          "rmse": 1108.65,
+          "mse": 1229095.14,
+          "r2": 0.6875,
+          "wape": 25.38,
+          "training_seconds": 0.0021,
+          "inference_ms": 0.2188,
+          "artifact_kb": 0.92
+        },
+        "ridge": {
+          "mae": 840.1,
+          "rmse": 1109.3,
+          "mse": 1230555.49,
+          "r2": 0.6871,
+          "wape": 25.39,
+          "training_seconds": 0.0009,
+          "inference_ms": 0.2042,
+          "artifact_kb": 0.76
+        },
+        "random_forest": {
+          "mae": 273.35,
+          "rmse": 494.23,
+          "mse": 244264.79,
+          "r2": 0.9379,
+          "wape": 8.26,
+          "training_seconds": 0.8416,
+          "inference_ms": 14.0327,
+          "artifact_kb": 5688.48
+        },
+        "gradient_boosting": {
+          "mae": 283.89,
+          "rmse": 488.48,
+          "mse": 238615.34,
+          "r2": 0.9393,
+          "wape": 8.58,
+          "training_seconds": 0.2822,
+          "inference_ms": 4.8446,
+          "artifact_kb": 323.82
+        }
+      },
+      "test": {
+        "persistence": {
+          "mae": 3246.31,
+          "rmse": 3552.53,
+          "mse": 12620439.36,
+          "r2": -2.2111,
+          "wape": 96.65
+        },
+        "seasonal": {
+          "mae": 295.95,
+          "rmse": 617.98,
+          "mse": 381901.94,
+          "r2": 0.9028,
+          "wape": 8.81
+        },
+        "linear_regression": {
+          "mae": 852.97,
+          "rmse": 1112.75,
+          "mse": 1238210.45,
+          "r2": 0.685,
+          "wape": 25.4,
+          "inference_ms": 0.3183
+        },
+        "ridge": {
+          "mae": 852.97,
+          "rmse": 1113.16,
+          "mse": 1239120.67,
+          "r2": 0.6847,
+          "wape": 25.4,
+          "inference_ms": 0.2189
+        },
+        "random_forest": {
+          "mae": 205.66,
+          "rmse": 364.07,
+          "mse": 132547.04,
+          "r2": 0.9663,
+          "wape": 6.12,
+          "inference_ms": 13.4074
+        },
+        "gradient_boosting": {
+          "mae": 214.34,
+          "rmse": 375.91,
+          "mse": 141309.55,
+          "r2": 0.964,
+          "wape": 6.38,
+          "inference_ms": 8.4398
+        },
+        "champion": {
+          "mae": 205.66,
+          "rmse": 364.07,
+          "mse": 132547.04,
+          "r2": 0.9663,
+          "wape": 6.12
+        }
+      },
+      "prediction_intervals": {
+        "80": {
+          "level": 0.8,
+          "quantile": 393.314061540098,
+          "calibration_count": 2035,
+          "test_count": 4096,
+          "test_coverage": 87.33,
+          "mean_width": 783.31
+        },
+        "90": {
+          "level": 0.9,
+          "quantile": 686.4410529594693,
+          "calibration_count": 2035,
+          "test_count": 4096,
+          "test_coverage": 96.34,
+          "mean_width": 1336.54
+        },
+        "95": {
+          "level": 0.95,
+          "quantile": 1030.6580113779196,
+          "calibration_count": 2035,
+          "test_count": 4096,
+          "test_coverage": 98.17,
+          "mean_width": 1962.75
+        }
+      },
+      "weather_input_policy": "Issue-time observed weather; past-only fill up to 3 hours",
+      "artifact_size_kb": 6002.23
+    },
+    {
+      "horizon_hours": 24,
+      "model_version": "0.5.0-h24",
+      "champion": "random_forest",
+      "generated_at": "2026-12-02T18:28:31.392058+00:00",
+      "source_period": {
+        "start": "2012-10-02 09:00:00",
+        "end": "2018-09-30 23:00:00"
+      },
+      "rows": {
+        "raw": 48204,
+        "hourly": 52551,
+        "prepared": 27242,
+        "train": 19045,
+        "validation": 2019,
+        "calibration": 2019,
+        "test": 4087,
+        "purged": 72
+      },
+      "periods": {
+        "train": [
+          "2012-10-12 14:00:00",
+          "2017-10-01 13:00:00"
+        ],
+        "validation": [
+          "2017-10-02 14:00:00",
+          "2018-01-01 19:00:00"
+        ],
+        "calibration": [
+          "2018-01-02 20:00:00",
+          "2018-04-06 16:00:00"
+        ],
+        "test": [
+          "2018-04-07 17:00:00",
+          "2018-09-29 23:00:00"
+        ]
+      },
+      "target_periods": {
+        "train": [
+          "2012-10-13 14:00:00",
+          "2017-10-02 13:00:00"
+        ],
+        "validation": [
+          "2017-10-03 14:00:00",
+          "2018-01-02 19:00:00"
+        ],
+        "calibration": [
+          "2018-01-03 20:00:00",
+          "2018-04-07 16:00:00"
+        ],
+        "test": [
+          "2018-04-08 17:00:00",
+          "2018-09-30 23:00:00"
+        ]
+      },
+      "validation": {
+        "persistence": {
+          "mae": 598.51,
+          "rmse": 1053.05,
+          "mse": 1108918.87,
+          "r2": 0.7154,
+          "wape": 18.05
+        },
+        "seasonal": {
+          "mae": 370.25,
+          "rmse": 712.92,
+          "mse": 508257.85,
+          "r2": 0.8696,
+          "wape": 11.17
+        },
+        "linear_regression": {
+          "mae": 598.08,
+          "rmse": 898.76,
+          "mse": 807776.49,
+          "r2": 0.7927,
+          "wape": 18.04,
+          "training_seconds": 0.002,
+          "inference_ms": 0.2154,
+          "artifact_kb": 0.92
+        },
+        "ridge": {
+          "mae": 597.8,
+          "rmse": 898.76,
+          "mse": 807771.15,
+          "r2": 0.7927,
+          "wape": 18.03,
+          "training_seconds": 0.0009,
+          "inference_ms": 0.201,
+          "artifact_kb": 0.76
+        },
+        "random_forest": {
+          "mae": 285.45,
+          "rmse": 508.73,
+          "mse": 258804.91,
+          "r2": 0.9336,
+          "wape": 8.61,
+          "training_seconds": 0.992,
+          "inference_ms": 11.645,
+          "artifact_kb": 5506.41
+        },
+        "gradient_boosting": {
+          "mae": 300.81,
+          "rmse": 500.69,
+          "mse": 250687.76,
+          "r2": 0.9357,
+          "wape": 9.07,
+          "training_seconds": 0.2864,
+          "inference_ms": 5.1035,
+          "artifact_kb": 324.29
+        }
+      },
+      "test": {
+        "persistence": {
+          "mae": 541.02,
+          "rmse": 1030.33,
+          "mse": 1061584.05,
+          "r2": 0.729,
+          "wape": 16.09
+        },
+        "seasonal": {
+          "mae": 296.12,
+          "rmse": 618.51,
+          "mse": 382556.69,
+          "r2": 0.9023,
+          "wape": 8.81
+        },
+        "linear_regression": {
+          "mae": 557.08,
+          "rmse": 847.71,
+          "mse": 718611.07,
+          "r2": 0.8165,
+          "wape": 16.57,
+          "inference_ms": 0.3117
+        },
+        "ridge": {
+          "mae": 556.8,
+          "rmse": 847.75,
+          "mse": 718674.82,
+          "r2": 0.8165,
+          "wape": 16.56,
+          "inference_ms": 0.224
+        },
+        "random_forest": {
+          "mae": 204.59,
+          "rmse": 386.71,
+          "mse": 149543.79,
+          "r2": 0.9618,
+          "wape": 6.08,
+          "inference_ms": 11.5714
+        },
+        "gradient_boosting": {
+          "mae": 217.03,
+          "rmse": 393.28,
+          "mse": 154671.85,
+          "r2": 0.9605,
+          "wape": 6.45,
+          "inference_ms": 8.5917
+        },
+        "champion": {
+          "mae": 204.59,
+          "rmse": 386.71,
+          "mse": 149543.79,
+          "r2": 0.9618,
+          "wape": 6.08
+        }
+      },
+      "prediction_intervals": {
+        "80": {
+          "level": 0.8,
+          "quantile": 439.9044460564637,
+          "calibration_count": 2019,
+          "test_count": 4087,
+          "test_coverage": 89.7,
+          "mean_width": 872.39
+        },
+        "90": {
+          "level": 0.9,
+          "quantile": 760.9030032336486,
+          "calibration_count": 2019,
+          "test_count": 4087,
+          "test_coverage": 97.04,
+          "mean_width": 1473.79
+        },
+        "95": {
+          "level": 0.95,
+          "quantile": 1066.605964609328,
+          "calibration_count": 2019,
+          "test_count": 4087,
+          "test_coverage": 98.24,
+          "mean_width": 2026.44
+        }
+      },
+      "weather_input_policy": "Issue-time observed weather; past-only fill up to 3 hours",
+      "artifact_size_kb": 5825.19
+    }
+  ]
+}

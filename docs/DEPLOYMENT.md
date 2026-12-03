@@ -2,22 +2,21 @@
 
 ## Local container run
 
-Generate a model artifact before starting containers:
+Generate local artifacts before local development if desired (`python -m ml.train`), or start containers cleanly from a self-contained build context:
 
 ```bash
-python -m ml.train
 docker compose up --build
 ```
 
 The dashboard is served at `http://localhost:5173` and the API at `http://localhost:8000`.
 
-The Compose file mounts the local ignored `artifacts/` directory into the API container. It is intended for local demonstrations, where the historical model artifact has been trained on the same machine.
+Root `.dockerignore` excludes local `artifacts/`, `data/`, `reports/`, and `.env`, while the root `Dockerfile` runs `python -m ml.train` inside the build so clean remote Docker and Render deployments (`render.yaml`) work without pre-built host binaries. The container runs as non-root `flowcast`, checks `/health/ready`, and listens on `${PORT:-8000}`.
 
 ## Vercel Frontend + Hosted API Deployment
 
 FlowCast splits cleanly between a static React/Vite frontend (deployable to Vercel Hobby/Pro) and a Python FastAPI + scikit-learn/SHAP backend:
 
-- **Why the API hosts outside Vercel Serverless**: Installed ML dependencies (`scikit-learn`, `scipy`, `shap`, `pandas`, `numpy`) plus multi-horizon `.joblib` artifacts (~23 MB total) exceed Vercel Python serverless unzipped bundle size limits. Host FastAPI on Cloud Run, Render, Fly.io, Railway, or a Docker VM using the root `Dockerfile` (which includes `api/`, `ml/`, `db/`, and trained `artifacts/` or mounted storage).
+- **Why the API hosts outside Vercel Serverless**: Installed ML dependencies (`scikit-learn`, `scipy`, `shap`, `pandas`, `numpy`) plus multi-horizon `.joblib` artifacts (~28.3 MiB combined locally) exceed Vercel Python serverless unzipped bundle size limits. Host FastAPI on Cloud Run, Render (`render.yaml`), Fly.io, Railway, or a Docker VM using the root `Dockerfile`.
 - **Frontend (`frontend/`) on Vercel**:
   1. Set Vercel Root Directory to `frontend` (includes `frontend/vercel.json` SPA routing rewrite).
   2. Set `VITE_API_URL` in Vercel Project Settings to your HTTPS backend origin (or add `/api/:path*` + `/health` destination rewrites in `frontend/vercel.json`).

@@ -1,31 +1,39 @@
-# FlowCast mentor demonstration guide
+# FlowCast mentor demonstration
 
-This four-minute walkthrough presents the implemented historical traffic-volume forecasting core. Start the API and frontend as documented in the README, then open the dashboard and choose **Explore demo workspace**.
+Verified 3 December 2026 IST. Allow five minutes. Read [the mentor report](../MENTOR_REVIEW_REPORT.md) for metrics and limitations.
 
-## 1. Frame the project — 30 seconds
+## Start safely
 
-Say that FlowCast forecasts hourly traffic volume one hour ahead for the historical westbound I-94 ATR 301 corridor near Minneapolis–St Paul. The dashboard uses UCI's Metro Interstate Traffic Volume dataset, covering 2012–2018. It is a reproducible historical demonstration, not a live traffic service.
+From the repository root, use the already installed environment. This local-only command disables `.env`, uses a separate SQLite demo database, and disables external Copilot calls:
 
-## 2. Show the operations workspace — 45 seconds
+```bash
+FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= GEMINI_API_KEY= \
+FLOWCAST_AUTH_DB=/tmp/flowcast-mentor-demo.sqlite3 FLOWCAST_LOG_SCENARIOS=true \
+FLOWCAST_COOKIE_SECURE=false FLOWCAST_COOKIE_SAMESITE=strict \
+FLOWCAST_ALLOW_ORIGINS=http://localhost:5173 \
+/Users/aryannegi/.venvs/flowcast/bin/python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
 
-On **Overview**, point out the observed volume, one-hour forecast, test MAE and baseline improvement. Use the replay play button, then drag the time slider. The map, selected forecast card and chart change together. Switch between 3D and 2D to show the spatial view is usable on different devices.
+In another terminal:
 
-## 3. Explain the model evidence — 60 seconds
+```bash
+cd /Users/aryannegi/Desktop/flowcast/frontend
+VITE_API_URL=http://localhost:8000 npm run dev -- --host localhost --port 5173 --strictPort
+```
 
-Open **Model lab**. Explain that train, validation and test periods are chronological. Gradient Boosting recorded a held-out test MAE of 136.95 vehicles/hour and RMSE of 206.83; the weekly seasonal baseline recorded MAE 297.79.
+Open http://localhost:5173 and choose **Explore demo workspace**; API documentation is at http://localhost:8000/docs. Use the same hostname consistently for cookies. If those ports already serve an older demo, stop that specific terminal process before starting the new version. Other machines can replace the absolute Python path with their activated environment's `python`. No dependency reinstall or retraining is needed for this prepared workspace.
 
-Use **Where the model works harder** to show that weekday peak MAE is higher than off-peak MAE. Explain that these are error measurements, not accuracy percentages. Open **Data sources** and show the preparation audit: repeated source timestamps are collapsed, missing traffic is retained as missing, and weather fills use only earlier observations.
+## Five-minute walkthrough
 
-## 4. Show traceability — 45 seconds
+1. **Frame the project (30 seconds).** “FlowCast forecasts hourly traffic volume for the recorded I-94 westbound ATR 301 corridor. The dataset ends in 2018. The map is geographical; animated vehicles are simulated, and road colors do not measure congestion.”
+2. **Show a forecast (60 seconds).** On Overview change horizon to +3h or +24h. Move the historical replay slider to an earlier row. Show issue time, target time, model version, forecast, observed volume and retrospective absolute error. Switch 80/90/95% prediction intervals; distinguish interval level from empirical test coverage.
+3. **Explain and evaluate (60 seconds).** Open SHAP for that row. Expected output plus contributions explains the selected model prediction. Switch to Sensitivity and explain its different meaning. In Model lab show that validation chose Random Forest, while test measures final error. +1h MAE is 135.71 and RMSE 208.65 vehicles/hour; weekly seasonal test MAE is 297.79.
+4. **Run a scenario (60 seconds).** Change rainfall and run the weather scenario. Read baseline, simulated volume and estimated difference in vehicles/hour. These are changed-input model estimates, not causal weather effects. Sign in/create a local account to save, rename and export scenarios; their original forecast identity is retained.
+5. **Show safeguards (60 seconds).** Show observed anomaly timestamps and forecast advisory alerts. In System health point to the as-of monitoring window, counts and pending labels. Its errors exclude observations later than the selected issue time. Whole-test drift is separately retrospective.
+6. **Copilot and scope (30 seconds).** With the local demo command, Copilot displays the missing-key state while the rest of the dashboard works. Tool-grounded answers and wrong-context failures are covered by automated tests using mocked provider transport; a live provider run is still outstanding. State that live traffic, congestion, travel time and accident risk require additional data.
 
-Open **Forecast history**, filter a timestamp, and select a chart point. Then open **Reports** and download the CSV or JSON evaluation. Mention that CSV contains source-local timestamps, observed volume, prediction and absolute error.
+## Submission evidence
 
-## 5. State the current scope honestly — 30 seconds
+Show `MODEL_CARD.md`, `docs/evaluation-2026-12-02.json`, and the 158 backend / 19 browser test results in the mentor report. CSV history includes issue time, target time, horizon, model version, actual, forecast and error. Do not show old screenshots or old Gradient Boosting metrics as current results.
 
-The implemented capability is one-hour historical traffic-volume forecasting for one corridor, with a FastAPI service and interactive dashboard. The dashboard includes a public demo and local workspace accounts. Live traffic, citywide congestion, route travel time and accident-risk prediction need additional matched datasets and are not presented as implemented.
-
-## Questions to invite
-
-1. Is the historical traffic-volume core acceptable for the internship milestone?
-2. Is an Indian/local data source required for the final assessment?
-3. Which next capability should be prioritized after the core: live feed deployment, congestion with speed data, or travel time with journey data?
+Request mentor agreement on the historical volume scope, geography and report format. This is a local review; no public deployment is part of this verification.

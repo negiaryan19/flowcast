@@ -1,50 +1,55 @@
-# FlowCast Verification & Testing Guide
+# FlowCast verification guide
 
-## Backend Test Suite (`pytest`)
+Evidence completed 3 December 2026 IST. Run against local test storage, not an existing database from `.env`.
 
-Run Python linting and the full backend test suite using the repository environment (or the local `.venvs/flowcast` interpreter outside iCloud-synced folders):
+## Executed commands and results
 
-```bash
-ruff check api ml tests utils
-pytest
-```
-
-### Coverage Across Modules
-
-- `tests/test_data.py` & `tests/test_validation.py`: Issue-time feature preparation, strict chronological train/validation/test non-overlap, weekly baseline bounds, missing traffic handling, and anti-future-leakage invariants.
-- `tests/test_benchmark.py` & `tests/test_train.py`: Deterministic regression families, traffic-unit evaluation metrics, and isolated multi-horizon artifact paths (`+1h`, `+3h`, `+6h`, `+12h`, `+24h`).
-- `tests/test_intervals.py`: Split-conformal `80%`, `90%`, and `95%` prediction intervals, non-negativity, and empirical coverage checks.
-- `tests/test_explain.py` & `tests/test_shap_explain.py`: Single-feature sensitivity explanations and `shap.TreeExplainer` additivity (`base_value + sum(shap_values) ≈ predicted_volume`) plus human-readable summaries.
-- `tests/test_anomaly.py`, `tests/test_analysis.py`, & `tests/test_patterns.py`: Isolation Forest + Z-score anomaly flags, segment residual evaluation, data quality auditing, and weekday/hour heatmap statistics.
-- `tests/test_diagnostics.py`: Multi-horizon (`1, 3, 6, 12, 24`) chronological leakage tests, residual summary distributions, worst-case extraction, and historical PSI/Z-shift drift reporting.
-- `tests/test_scenarios.py`: Bounded weather input validation, out-of-distribution warnings, and pure weather counterfactual deltas.
-- `tests/test_auth.py` & `tests/test_db.py`: `scrypt` password hashing, SHA-256 session tokens, `HttpOnly` cookie flags, auth throttling, CSRF origin checks, SQLite/Postgres placeholder translation, and DSN credential redaction.
-- `tests/test_api.py` & `tests/test_copilot.py`: Full FastAPI endpoint contracts, per-user scenario CRUD ownership, alert threshold preferences & acknowledgments, system monitoring telemetry, and Gemini REST tool-calling roundtrips.
-
-## Frontend Verification
+Run from the repository root unless noted:
 
 ```bash
+FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= FLOWCAST_VERIFY_ARTIFACTS=true \
+/Users/aryannegi/.venvs/flowcast/bin/python -m pytest tests -ra
+
+/Users/aryannegi/.venvs/flowcast/bin/ruff check api ml tests utils
+
 cd frontend
 npm audit --audit-level=high
 npm run format:check
 npm run check
+npm run test:config
 npm run build
-```
-
-## End-to-End Browser Verification (`Playwright`)
-
-Ensure no unrelated servers occupy ports `8000` or `5173`, then run:
-
-```bash
-cd frontend
 npm run test:e2e
 ```
 
-`playwright.config.ts` starts an isolated FastAPI backend against a temporary SQLite database (`/tmp/flowcast-e2e-auth.sqlite3`, `FLOWCAST_DISABLE_DOTENV=true`) and the Vite dev server, and verifies:
+The backend suite exercises **150** standard tests, **5** opt-in real-artifact checks (`FLOWCAST_VERIFY_ARTIFACTS=true`), and **3** PostgreSQL 17 integration tests (`FLOWCAST_TEST_DATABASE_URL`, skipped when unset). Switching dev test dependency `httpx` to `httpx2==2.17.1` resolves Starlette's `StarletteDeprecationWarning` for `TestClient`, leaving one upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` that is neither hidden nor fatal. Playwright passes **19** browser tests using local Chrome, alongside 1 frontend configuration test (`node --test tests/config.test.mjs`), Ruff linting, Prettier, TypeScript, production Vite build (with expected lazy `MapLibre` chunk size advisory), and a clean-context Docker build/smoke test (`PORT=10000`).
 
-- Demo workspace navigation and multi-horizon switching (`+1h`, `+6h`, `+24h`).
-- Prediction interval selector (`80%`, `90%`, `95%`), SHAP vs sensitivity explanation toggle, and advisory alert threshold evaluation.
-- Traffic intelligence heatmap, weekday/weekend filtering, and anomaly detection list.
-- Model lab benchmark table, residual error diagnostics, global feature importance, and out-of-distribution weather counterfactual warnings.
-- System Health historical replay monitoring and honest disabled-key Copilot status UI.
-- Authenticated user registration, saved weather scenario create/rename/delete lifecycle, alert acknowledgment persistence, and mobile (`390×844`) responsive overflow checks.
+## Reproduce training when source or pipeline changes
+
+```bash
+FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+/Users/aryannegi/.venvs/flowcast/bin/python -m ml.train
+```
+
+Training is already complete for this workspace; do not repeat it merely to launch the demo. A fresh checkout must install requirements, download the UCI source via `python -m ml.download_data`, and train because data/binaries are ignored. Other machines can use an activated Python environment and replace the absolute interpreter path.
+
+## What the regression tests establish
+
+- `test_data.py`, `test_validation.py`: all five elapsed-hour targets, duplicates, gaps, lags, seasonal baseline, feature availability and purged label boundaries, including validation/calibration separation.
+- `test_forecast_context.py`: selected prediction/observation/interval identity, unavailable selections, correct-row SHAP and unsupported models.
+- `test_copilot.py`: provider attempts to answer without tools, malformed arguments, wrong timestamps/horizons, failed/missing backend evidence, server-rendered factual answers, nested alert context, saved-scenario ownership, missing-key fallback. Provider HTTP transport is mocked.
+- `test_supporting_features.py`: anomaly observation alignment, alerts by selected context, weather-only changes and saved context, pre-body origin rejection across all protected routes, as-of observed errors and insufficient monitoring samples.
+- `test_intervals.py`, `test_shap_explain.py`, `test_anomaly.py`: calibration ranks/counts/coverage, subgroup interval coverage audit across volumes/hours, SHAP additivity including output floor, and scoring independent of future scoring-batch statistics.
+- `test_db.py`, `test_auth.py`, `test_postgres_integration.py`, `test_readiness.py`: SQLite and live Docker PostgreSQL 17 migrations, `DatabaseBackend.probe()`, account isolation, multi-process atomic rate limiting, fail-closed `FLOWCAST_ENV=production` readiness, hashed credentials/cookies, pre-body `Origin` checks and existing endpoint contracts.
+- `test_submission_artifacts.py`: five real artifacts checked against actual cleaned data, split counts, selected champion, retained replay rows, prediction/SHAP agreement and interval metadata.
+
+## Browser suite
+
+`npm run test:e2e` starts isolated servers on **127.0.0.1:8765** (API) and **127.0.0.1:4175** (production Vite preview). It builds the frontend, uses a unique temporary SQLite file, disables dotenv/Gemini, and refuses to reuse an existing server. User development servers on 8000/5173 are untouched. `FLOWCAST_TEST_PYTHON` may override the interpreter; system Chrome is used on this Mac, otherwise Playwright Chromium.
+
+Nineteen browser tests cover forecast context identity, race/stale-response guards, unsupported SHAP fallback, Copilot tool grounding with mocked provider transport, scenario CRUD, alerts, mobile responsiveness (`390x844`), and workspace interactions across views.
+
+These tests are functional checks, not pixel comparison, accessibility certification, browser-matrix testing or network-tile availability guarantees.
+
+## Local demo and external boundaries
+
+See [the mentor demo guide](MENTOR_DEMO_GUIDE.md) for startup commands. The dashboard remains usable without Gemini. No actual Gemini completion, paid service, production database migration, cloud deployment, push, merge or production setting change was performed. Network/provider behavior beyond the mocked contract remains unverified.
