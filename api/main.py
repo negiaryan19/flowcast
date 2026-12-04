@@ -33,6 +33,7 @@ from api.db import (
     StorageUnavailableError,
     load_local_env,
 )
+from api.northline import router as northline_router
 
 load_local_env()
 
@@ -380,6 +381,8 @@ app = FastAPI(
 app.router.route_class = OriginProtectedRoute
 
 app.include_router(auth_router)
+
+app.include_router(northline_router)
 
 
 @app.exception_handler(StorageUnavailableError)

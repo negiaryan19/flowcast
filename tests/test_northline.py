@@ -1,0 +1,313 @@
+"""Northline clock alignment and data-quality regression contracts."""
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from ml.northline.data import prepare
+from ml.northline.features import build_features, sequence_indices, split_partitions
+
+
+@pytest.fixture
+def northline_source(tmp_path):
+    times = pd.date_range("2025-01-01", periods=400, freq="30min")
+    rows = []
+    for road in ("NL001", "NL002"):
+        for index, time in enumerate(times):
+            rows.append(
+                {
+                    "road_id": road,
+                    "road_name": road,
+                    "latitude": 28.6,
+                    "longitude": 77.2,
+                    "weather_station_id": "WS-NORTH",
+                    "road_capacity": 1000,
+                    "date": str(time.date()),
+                    "time": time.strftime("%H:%M"),
+                    "traffic_volume": index,
+                    "avg_speed": 50,
+                    "occupancy": 20,
+                    "congestion_level": None,
+                    "travel_time": 5,
+                    "accident_count": 0,
+                    "vehicle_type_dist": json.dumps(
+                        {"2W": 0.4, "Car": 0.4, "LCV": 0.1, "HCV": 0.1}
+                    ),
+                }
+            )
+    pd.DataFrame(rows).to_csv(tmp_path / "traffic_sensor_log.csv", index=False)
+    weather_times = pd.date_range(times.min(), times.max(), freq="h")
+    pd.DataFrame(
+        {
+            "station_id": "WS-NORTH",
+            "date": weather_times.strftime("%d/%m/%Y"),
+            "time": weather_times.strftime("%H:%M"),
+            "weather_condition": "RAIN ",
+            "temperature": np.linspace(10, 30, len(weather_times)),
+            "rainfall": 1,
+            "visibility": 2000,
+        }
+    ).to_csv(tmp_path / "weather_observations.csv", index=False)
+    pd.DataFrame(
+        {
+            "date": pd.date_range(times.min().date(), times.max().date()).strftime("%Y-%m-%d"),
+            "public_holiday": 0,
+            "event_flag": 0,
+            "roadwork_flag": 0,
+        }
+    ).to_csv(tmp_path / "calendar_events.csv", index=False)
+    return tmp_path
+
+
+def test_cleaning_preserves_unknown_targets_and_records_rejections(northline_source):
+    path = northline_source / "traffic_sensor_log.csv"
+    data = pd.read_csv(path)
+    data.loc[0, "traffic_volume"] = -1
+    data.loc[1, "avg_speed"] = 230
+    data.loc[2, "occupancy"] = 110
+    data = pd.concat([data.drop(index=3), data.iloc[[4]]])
+    data.to_csv(path, index=False)
+    frame, quality, rejected = prepare(northline_source)
+    assert quality["duplicates_removed"] == 1
+    assert quality["missing_windows"] == 1
+    assert len(rejected) == 4
+    assert pd.isna(frame.iloc[0].traffic_volume)
+    assert pd.isna(frame.iloc[0].congestion_level)
+    assert not frame.iloc[3].observed_window
+    assert pd.isna(frame.iloc[3].travel_time)
+    assert frame.weather_condition.eq("rain").all()
+    assert quality["weather_join_coverage"] == 1
+    assert quality["calendar_join_coverage"] == 1
+
+    # Inject invalid weather temperature and unknown category to confirm weather audit rejections.
+    w_path = northline_source / "weather_observations.csv"
+    weather = pd.read_csv(w_path)
+    weather.loc[0, "temperature"] = 120
+    weather.loc[1, "weather_condition"] = "hailstorm"
+    weather.to_csv(w_path, index=False)
+    w_frame, w_quality, w_rejected = prepare(northline_source)
+    assert pd.isna(w_frame.loc[0, "temperature"])
+    assert w_quality["unknown_weather_categories"] == 1
+    assert set(w_rejected.loc[w_rejected.source_file.eq("weather_observations.csv"), "reason"]) == {
+        "invalid temperature",
+        "unknown weather category",
+    }
+
+
+@pytest.mark.parametrize("horizon", [30, 60, 90, 120])
+def test_exact_elapsed_time_and_purged_partitions(northline_source, horizon):
+    data, _, _ = prepare(northline_source)
+    frame, _ = build_features(data, horizon)
+    assert frame.iloc[0].issue_time == pd.Timestamp("2025-01-01 00:30")
+    assert frame.iloc[0].target_traffic_volume == horizon // 30 + 1
+    assert (frame.target_time - frame.issue_time).eq(pd.Timedelta(minutes=horizon)).all()
+    partitions, _ = split_partitions(frame)
+    for earlier, later in zip(
+        ("train", "validation", "calibration"), ("validation", "calibration", "test"), strict=True
+    ):
+        assert (
+            frame.loc[partitions[earlier], "target_available_time"].max()
+            < frame.loc[partitions[later], "issue_time"].min()
+        )
+    assert pd.isna(frame.iloc[0].temperature)
+    known = frame.weather_available_time.notna()
+    assert frame.loc[known, "weather_available_time"].le(frame.loc[known, "issue_time"]).all()
+
+
+def test_segment_boundaries_and_sequences(northline_source):
+    data, _, _ = prepare(northline_source)
+    frame, _ = build_features(data, 30)
+    assert pd.isna(frame.loc[400, "traffic_volume_lag_1"])
+    windows = sequence_indices(frame, 48)
+    assert windows.shape == (706, 48)
+    assert all(frame.loc[window, "road_id"].nunique() == 1 for window in windows)
+    assert windows[0, -1] == 47
+    with pytest.raises(ValueError, match="complete half-hour"):
+        build_features(data.drop(index=1), 30)
+
+
+def test_future_values_do_not_change_issue_features(northline_source):
+    data, _, _ = prepare(northline_source)
+    before, features = build_features(data, 60)
+    # First row's traffic window ends at 00:30; later measurements are not yet available.
+    data.loc[1:20, ["traffic_volume", "avg_speed", "occupancy"]] = 999
+    after, _ = build_features(data, 60)
+    pd.testing.assert_series_equal(before.loc[0, features], after.loc[0, features])
+
+
+def test_duplicate_weather_join_fails_closed(northline_source):
+    path = northline_source / "weather_observations.csv"
+    weather = pd.read_csv(path)
+    pd.concat([weather, weather.iloc[[0]]]).to_csv(path, index=False)
+    with pytest.raises(ValueError, match="duplicate weather"):
+        prepare(northline_source)
+
+
+def test_api_horizon_query_parsing_and_unavailable_state(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from api.main import app
+    from ml.northline import service
+
+    monkeypatch.setattr(
+        service,
+        "forecast",
+        lambda road, horizon, issue: {"road_id": road, "horizon": int(horizon), "issue": issue},
+    )
+    client = TestClient(app)
+    for horizon in (30, 60, 90, 120):
+        response = client.get(
+            "/api/v1/northline/forecast",
+            params={"road_id": "NL-001", "horizon": horizon, "issue_time": "2025-05-31T20:00:00"},
+        )
+        assert response.status_code == 200
+        assert response.json()["horizon"] == horizon
+    assert client.get("/api/v1/northline/forecast?road_id=NL-001&horizon=1").status_code == 422
+
+    def absent():
+        raise FileNotFoundError("private path must not be returned")
+
+    monkeypatch.setattr(service, "summary", absent)
+    response = client.get("/api/v1/northline/summary")
+    assert response.status_code == 503
+    assert "private path" not in response.text
+
+
+def test_numpy_gradient_descent_learns_linear_relationship():
+    from ml.northline.train import LinearGradientDescent
+
+    x = np.linspace(-1, 1, 100).reshape(-1, 1)
+    y = x[:, 0] * 3 + 7
+    model = LinearGradientDescent(epochs=500, learning_rate=0.05).fit(x, y)
+    assert np.max(np.abs(model.predict(x) - y)) < 0.001
+    assert model.loss_curve_[-1] < model.loss_curve_[0]
+
+
+def test_cv_folds_do_not_cross_availability_boundaries(northline_source):
+    from ml.northline.tuning import purged_folds
+
+    data, _, _ = prepare(northline_source)
+    frame, _ = build_features(data, 120)
+    partitions, _ = split_partitions(frame)
+    for train, validation in purged_folds(frame, partitions["train"]):
+        assert set(train).issubset(set(partitions["train"]))
+        assert set(validation).issubset(set(partitions["train"]))
+        assert (
+            frame.loc[train, "target_available_time"].max()
+            < frame.loc[validation, "issue_time"].min()
+        )
+
+
+def test_recurrent_shapes_and_no_future_window_values():
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is optional and not installed")
+    from ml.northline.sequence import RecurrentForecaster, WindowDataset
+
+    torch = pytest.importorskip("torch")
+    torch.set_num_threads(1)
+
+    x = np.arange(60, dtype=np.float32).reshape(20, 3)
+    y = np.arange(20, dtype=np.float32)
+    dataset = WindowDataset(x, y, np.array([[0, 1, 2], [4, 5, 6]]))
+    batch, label = dataset[1]
+    assert label == 6
+    assert np.array_equal(batch, x[4:7])
+    for kind in ("lstm", "gru", "bilstm"):
+        network = RecurrentForecaster(3, kind)
+        assert network(torch.zeros(2, 3, 3)).shape == (2,)
+
+
+def test_training_control_requires_owner_configuration(monkeypatch):
+    from ml.northline import jobs
+
+    monkeypatch.delenv("FLOWCAST_LOCAL_TRAINING_SOURCE", raising=False)
+    assert not jobs.status()["configured"]
+    with pytest.raises(ValueError, match="disabled"):
+        jobs.start()
+
+
+def test_northline_api_secondary_routes_and_upload_guards(monkeypatch, northline_source):
+    from fastapi.testclient import TestClient
+
+    from api.main import app
+    from ml.northline import service
+
+    monkeypatch.setattr(service, "evaluation", lambda horizon: {"horizon_minutes": int(horizon)})
+    monkeypatch.setattr(
+        service,
+        "explanation",
+        lambda road, horizon, issue: {"road_id": road, "horizon_minutes": int(horizon)},
+    )
+    monkeypatch.setattr(
+        service,
+        "monitoring",
+        lambda road, horizon, as_of: {"road_id": road, "status": "insufficient_data"},
+    )
+    client = TestClient(app)
+    assert client.get("/api/v1/northline/evaluation?horizon=60").json()["horizon_minutes"] == 60
+    assert (
+        client.get(
+            "/api/v1/northline/explanation?road_id=NL-001&horizon=90&issue_time=2025-05-31T20:00:00"
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            "/api/v1/northline/monitoring?road_id=NL-001&horizon=30&as_of=2025-05-31T20:00:00"
+        ).json()["status"]
+        == "insufficient_data"
+    )
+    assert (
+        client.get(
+            "/api/v1/northline/scenario?road_id=NL-001&issue_time=2025-05-31T20:00:00"
+            "&horizon=30&temperature=20&rainfall=999&visibility=1000"
+        ).status_code
+        == 422
+    )
+    data, _, _ = prepare(northline_source)
+    monkeypatch.setattr(
+        service,
+        "summary",
+        lambda: {"segments": [{"road_id": "NL001", "road_name": "NL001"}]},
+    )
+    with pytest.raises(ValueError, match="Only trained Northline segments"):
+        service.forecast_uploaded(data, "UNKNOWN", 30)
+
+
+def test_real_northline_artifacts():
+    import os
+
+    from ml.northline import service
+
+    if os.getenv("FLOWCAST_VERIFY_NORTHLINE") != "true":
+        pytest.skip("Opt-in Northline artifact verification")
+    for horizon in (30, 60, 90, 120):
+        result = service.forecast("NL-001", horizon)
+        identity = result["identity"]
+        assert pd.Timestamp(identity["target_time"]) - pd.Timestamp(identity["issue_time"]) == (
+            pd.Timedelta(minutes=horizon)
+        )
+        assert set(result["targets"]) == {
+            "traffic_volume",
+            "avg_speed",
+            "travel_time",
+            "congestion_level",
+            "accident_risk",
+        }
+        assert 0 <= result["targets"]["accident_risk"]["forecast"] <= 1
+        for target, value in result["targets"].items():
+            assert value["model_version"] == f"northline-1-h{horizon}"
+            if target in ("traffic_volume", "avg_speed", "travel_time"):
+                assert len(value["prediction_intervals"]) == 3
+        assert service.global_importance(horizon)["available"]
+        assert len(service.global_importance(horizon)["items"]) == 15
+        evaluation = service.evaluation(horizon)
+        for item in evaluation["targets"].values():
+            assert len(item["segments"]) == 25
+            assert (
+                len({value["test"]["sample_count"] for value in item["candidates"].values()}) == 1
+            )

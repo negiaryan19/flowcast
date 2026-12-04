@@ -1,0 +1,342 @@
+"""Deterministic pooled-segment classical benchmark, selected on validation only."""
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import (
+    HistGradientBoostingClassifier,
+    HistGradientBoostingRegressor,
+    RandomForestClassifier,
+    RandomForestRegressor,
+)
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.metrics import (
+    average_precision_score,
+    brier_score_loss,
+    confusion_matrix,
+    f1_score,
+    mean_absolute_error,
+    precision_score,
+    r2_score,
+    recall_score,
+    roc_auc_score,
+    root_mean_squared_error,
+)
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.svm import LinearSVC
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from threadpoolctl import threadpool_limits
+
+from ml.northline import HORIZONS_MINUTES
+from ml.northline.data import CLASSES
+from ml.northline.features import TARGETS, build_features, split_partitions
+from ml.northline.tuning import purged_folds, tune
+
+
+class LinearGradientDescent(RegressorMixin, BaseEstimator):
+    """NumPy MSE gradient descent; standardization belongs to training preprocessing."""
+
+    def __init__(self, epochs=200, learning_rate=0.005):
+        self.epochs = epochs
+        self.learning_rate = learning_rate
+
+    def fit(self, x, y):
+        self.intercept_ = float(np.mean(y))
+        self.coef_ = np.zeros(x.shape[1])
+        self.loss_curve_ = []
+        for _ in range(self.epochs):
+            residual = x @ self.coef_ + self.intercept_ - y
+            self.loss_curve_.append(float(np.mean(residual**2)))
+            self.coef_ -= self.learning_rate * 2 * (x.T @ residual) / len(y)
+            self.intercept_ -= self.learning_rate * 2 * float(np.mean(residual))
+        return self
+
+    def predict(self, x):
+        return x @ self.coef_ + self.intercept_
+
+
+def preprocess(columns):
+    categorical = ["road_id", "weather_condition"]
+    numeric = [column for column in columns if column not in categorical]
+    return ColumnTransformer(
+        [
+            (
+                "numeric",
+                make_pipeline(
+                    SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True),
+                    StandardScaler(),
+                ),
+                numeric,
+            ),
+            (
+                "categorical",
+                make_pipeline(
+                    SimpleImputer(strategy="constant", fill_value="unknown"),
+                    OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+                ),
+                categorical,
+            ),
+        ]
+    )
+
+
+def metrics(y, prediction, classification=False, probabilities=None, risk=False):
+    result = {"sample_count": len(y)}
+    if not classification:
+        result.update(
+            mae=float(mean_absolute_error(y, prediction)),
+            rmse=float(root_mean_squared_error(y, prediction)),
+            r2=float(r2_score(y, prediction)),
+            wape=float(np.sum(np.abs(y - prediction)) / max(np.abs(y).sum(), 1) * 100),
+            mape_nonzero=float(np.mean(np.abs((y[y != 0] - prediction[y != 0]) / y[y != 0])) * 100),
+        )
+    else:
+        labels = [0, 1] if risk else list(range(4))
+        result.update(
+            precision=float(
+                precision_score(y, prediction, average="macro", labels=labels, zero_division=0)
+            ),
+            recall=float(
+                recall_score(y, prediction, average="macro", labels=labels, zero_division=0)
+            ),
+            macro_f1=float(
+                f1_score(y, prediction, average="macro", labels=labels, zero_division=0)
+            ),
+            confusion_matrix=confusion_matrix(y, prediction, labels=labels).tolist(),
+        )
+        if risk and probabilities is not None:
+            result["brier"] = float(brier_score_loss(y, probabilities))
+            result["positive_rate"] = float(np.mean(y))
+            if len(np.unique(y)) == 2:
+                result["roc_auc"] = float(roc_auc_score(y, probabilities))
+                result["pr_auc"] = float(average_precision_score(y, probabilities))
+    return result
+
+
+def candidates(classification, include_xgboost=True):
+    if classification:
+        models = {
+            "logistic": LogisticRegression(max_iter=400),
+            "decision_tree": DecisionTreeClassifier(
+                max_depth=10, min_samples_leaf=20, random_state=42
+            ),
+            "random_forest": RandomForestClassifier(
+                n_estimators=40, max_depth=12, min_samples_leaf=15, n_jobs=2, random_state=42
+            ),
+            "gradient_boosting": HistGradientBoostingClassifier(max_iter=60, random_state=42),
+            "linear_svm": LinearSVC(dual=False, max_iter=2000, random_state=42),
+        }
+    else:
+        models = {
+            "linear": LinearRegression(),
+            "numpy_gradient_descent": LinearGradientDescent(),
+            "decision_tree": DecisionTreeRegressor(
+                max_depth=10, min_samples_leaf=20, random_state=42
+            ),
+            "random_forest": RandomForestRegressor(
+                n_estimators=40, max_depth=12, min_samples_leaf=15, n_jobs=2, random_state=42
+            ),
+            "gradient_boosting": HistGradientBoostingRegressor(max_iter=60, random_state=42),
+        }
+    if include_xgboost:
+        from xgboost import XGBClassifier, XGBRegressor
+
+        constructor = XGBClassifier if classification else XGBRegressor
+        models["xgboost"] = constructor(n_estimators=60, max_depth=5, n_jobs=2, random_state=42)
+    return models
+
+
+def train_horizon(observations, horizon, output):
+    frame, columns = build_features(observations, horizon)
+    partitions, boundaries = split_partitions(frame)
+    report = {
+        "horizon_minutes": horizon,
+        "boundaries": boundaries,
+        "targets": {},
+        "version": f"northline-1-h{horizon}",
+        "target_semantics": "window start at issue + horizon; available 30 minutes later",
+    }
+    output.mkdir(parents=True, exist_ok=True)
+    predictions = []
+    for target in TARGETS:
+        classification = target in ("congestion_level", "accident_risk")
+        risk = target == "accident_risk"
+        y = frame[f"target_{target}"].copy()
+        persistence = frame[f"persistence_{target}"].copy()
+        seasonal = frame[f"seasonal_{target}"].copy()
+        if target == "congestion_level":
+            mapping = {name: index for index, name in enumerate(CLASSES)}
+            y, persistence, seasonal = [value.map(mapping) for value in (y, persistence, seasonal)]
+        # Same eligible cohorts for every candidate and both baselines.
+        eligible = y.notna() & persistence.notna() & seasonal.notna()
+        selected = {
+            name: index[eligible.loc[index].to_numpy()] for name, index in partitions.items()
+        }
+        if any(len(index) == 0 for index in selected.values()):
+            raise ValueError(f"Insufficient samples for {target} horizon {horizon}")
+        transformer = preprocess(columns)
+        x = {"train": transformer.fit_transform(frame.loc[selected["train"], columns])}
+        x.update(
+            {
+                name: transformer.transform(frame.loc[index, columns])
+                for name, index in selected.items()
+                if name != "train"
+            }
+        )
+        labels = {
+            name: y.loc[index].to_numpy(dtype=int if classification else float)
+            for name, index in selected.items()
+        }
+        fold_data = []
+        for fit_index, validation_index in purged_folds(frame, selected["train"]):
+            fold_preprocessor = preprocess(columns)
+            fold_data.append(
+                (
+                    fold_preprocessor.fit_transform(frame.loc[fit_index, columns]),
+                    fold_preprocessor.transform(frame.loc[validation_index, columns]),
+                    fit_index,
+                    validation_index,
+                )
+            )
+        benchmark = {}
+        fitted = {}
+        for name, model in {
+            "persistence": None,
+            "weekly_seasonal": None,
+            **candidates(classification),
+        }.items():
+            started = time.perf_counter()
+            cv_report = []
+            if model is not None:
+                model, cv_report = tune(model, name, fold_data, y, classification, risk)
+                model.fit(x["train"], labels["train"])
+                fitted[name] = model
+            scores = {}
+            for partition in ("validation", "test"):
+                index = selected[partition]
+                probability = None
+                if model is None:
+                    predicted = (
+                        (persistence if name == "persistence" else seasonal).loc[index].to_numpy()
+                    )
+                    if risk:
+                        probability = predicted
+                else:
+                    predicted = model.predict(x[partition])
+                    if risk and hasattr(model, "predict_proba"):
+                        probability = model.predict_proba(x[partition])[:, 1]
+                scores[partition] = metrics(
+                    labels[partition], predicted, classification, probability, risk
+                )
+            scores["fit_and_evaluation_seconds"] = round(time.perf_counter() - started, 3)
+            scores["training_cv"] = cv_report
+            scores["parameters"] = (
+                {key: repr(value) for key, value in model.get_params().items()}
+                if model is not None
+                else {}
+            )
+            benchmark[name] = scores
+            print(f"h{horizon} {target} {name}: {scores['validation']}", flush=True)
+
+        # Risk ranking follows the PRD's primary metric; Brier remains a diagnostic.
+        def objective(name, benchmark=benchmark, risk=risk, classification=classification):
+            score = benchmark[name]["validation"]
+            if risk:
+                return -score.get("roc_auc", -np.inf)
+            return -score["macro_f1"] if classification else score["rmse"]
+
+        champion = min(benchmark, key=objective)
+        model = fitted.get(champion)
+
+        def predict(
+            partition,
+            model=model,
+            x=x,
+            persistence=persistence,
+            champion=champion,
+            seasonal=seasonal,
+            selected=selected,
+        ):
+            if model is not None:
+                return model.predict(x[partition])
+            return (
+                (persistence if champion == "persistence" else seasonal)
+                .loc[selected[partition]]
+                .to_numpy()
+            )
+
+        interval_report, radii = {}, {}
+        predicted_test = predict("test")
+        if not classification:
+            residuals = np.abs(labels["calibration"] - predict("calibration"))
+            for coverage in (0.8, 0.9, 0.95):
+                quantile = min(1, np.ceil((len(residuals) + 1) * coverage) / len(residuals))
+                radius = float(np.quantile(residuals, quantile, method="higher"))
+                radii[str(coverage)] = radius
+                interval_report[str(coverage)] = {
+                    "coverage": float(np.mean(np.abs(labels["test"] - predicted_test) <= radius)),
+                    "mean_width": 2 * radius,
+                    "calibration_count": len(residuals),
+                }
+        subgroup = {}
+        test = frame.loc[selected["test"]]
+        for road in test.road_id.unique():
+            mask = test.road_id.eq(road).to_numpy()
+            subgroup[road] = metrics(
+                labels["test"][mask], predicted_test[mask], classification, risk=risk
+            )
+        report["targets"][target] = {
+            "champion": champion,
+            "candidates": benchmark,
+            "intervals": interval_report,
+            "segments": subgroup,
+            "partition_counts": {k: len(v) for k, v in selected.items()},
+        }
+        artifact = {
+            "model": model,
+            "preprocessor": transformer,
+            "features": columns,
+            "champion": champion,
+            "target": target,
+            "horizon_minutes": horizon,
+            "version": report["version"],
+            "interval_radii": radii,
+            "boundaries": boundaries,
+            "classification": classification,
+        }
+        joblib.dump(artifact, output / f"{target}.joblib", compress=3)
+        example = test[["road_id", "issue_time", "target_time"]].copy()
+        example["target"] = target
+        example["observed"] = labels["test"]
+        example["forecast"] = predicted_test
+        predictions.append(example)
+    pd.concat(predictions).to_csv(output / "test_predictions.csv", index=False)
+    (output / "evaluation.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--data", type=Path, default=Path("data/processed/northline/observations.csv")
+    )
+    parser.add_argument("--output", type=Path, default=Path("artifacts/northline"))
+    parser.add_argument("--horizons", type=int, nargs="+", default=list(HORIZONS_MINUTES))
+    args = parser.parse_args()
+    observations = pd.read_csv(args.data)
+    with threadpool_limits(limits=2):
+        for horizon in args.horizons:
+            train_horizon(observations, horizon, args.output / f"h{horizon}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,5 @@
+# Optional Northline training/dashboard environment, installed after requirements.txt.
+torch==2.15.0
+xgboost==3.4.1
+streamlit==1.68.0
+matplotlib==3.11.2
