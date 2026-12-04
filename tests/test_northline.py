@@ -126,6 +126,40 @@ def test_segment_boundaries_and_sequences(northline_source):
     assert windows[0, -1] == 47
     with pytest.raises(ValueError, match="complete half-hour"):
         build_features(data.drop(index=1), 30)
+    assert pd.isna(frame.loc[400, "vc_ratio_lag_1"])
+    assert "corridor_mean_vc" in frame.columns
+    assert "target_hour" in frame.columns
+
+
+def test_class_weighted_congestion_candidates_tune_cleanly(northline_source):
+    from ml.northline.train import candidates, preprocess
+    from ml.northline.tuning import purged_folds, tune
+
+    data, _, _ = prepare(northline_source)
+    frame, features = build_features(data, 30)
+    partitions, _ = split_partitions(frame)
+    # Create synthetic multi-class congestion target strictly in training split
+    rng = np.random.default_rng(42)
+    y = pd.Series(rng.choice([0, 1, 2, 3], size=len(frame), p=[0.6, 0.25, 0.1, 0.05]))
+    folds = []
+    for fit_idx, val_idx in purged_folds(frame, partitions["train"]):
+        tf = preprocess(features)
+        folds.append(
+            (
+                tf.fit_transform(frame.loc[fit_idx, features]),
+                tf.transform(frame.loc[val_idx, features]),
+                fit_idx,
+                val_idx,
+            )
+        )
+    cand = candidates(True, include_xgboost=False, congestion=True)
+    expected = {"gradient_boosting_balanced", "random_forest_balanced", "logistic_balanced"}
+    assert expected <= set(cand)
+    tuned, report = tune(
+        cand["gradient_boosting_balanced"], "gradient_boosting_balanced", folds, y, True, False
+    )
+    assert len(report) >= 2
+    assert tuned.get_params()["class_weight"] == "balanced"
 
 
 def test_future_values_do_not_change_issue_features(northline_source):

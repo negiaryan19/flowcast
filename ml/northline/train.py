@@ -122,7 +122,7 @@ def metrics(y, prediction, classification=False, probabilities=None, risk=False)
     return result
 
 
-def candidates(classification, include_xgboost=True):
+def candidates(classification, include_xgboost=True, congestion=False):
     if classification:
         models = {
             "logistic": LogisticRegression(max_iter=400),
@@ -132,9 +132,30 @@ def candidates(classification, include_xgboost=True):
             "random_forest": RandomForestClassifier(
                 n_estimators=40, max_depth=12, min_samples_leaf=15, n_jobs=2, random_state=42
             ),
-            "gradient_boosting": HistGradientBoostingClassifier(max_iter=60, random_state=42),
+            "gradient_boosting": HistGradientBoostingClassifier(
+                max_iter=140 if congestion else 60, random_state=42
+            ),
             "linear_svm": LinearSVC(dual=False, max_iter=2000, random_state=42),
         }
+        if congestion:
+            models.update(
+                {
+                    "logistic_balanced": LogisticRegression(
+                        max_iter=400, class_weight="balanced"
+                    ),
+                    "random_forest_balanced": RandomForestClassifier(
+                        n_estimators=60,
+                        max_depth=14,
+                        min_samples_leaf=10,
+                        class_weight="balanced_subsample",
+                        n_jobs=2,
+                        random_state=42,
+                    ),
+                    "gradient_boosting_balanced": HistGradientBoostingClassifier(
+                        max_iter=140, class_weight="balanced", random_state=42
+                    ),
+                }
+            )
     else:
         models = {
             "linear": LinearRegression(),
@@ -212,7 +233,7 @@ def train_horizon(observations, horizon, output):
         for name, model in {
             "persistence": None,
             "weekly_seasonal": None,
-            **candidates(classification),
+            **candidates(classification, congestion=target == "congestion_level"),
         }.items():
             started = time.perf_counter()
             cv_report = []
