@@ -16,12 +16,59 @@ if importlib.util.find_spec("xgboost") is not None:
     importlib.import_module("xgboost")
 
 import torch  # noqa: E402
+from sklearn.compose import ColumnTransformer  # noqa: E402
+from sklearn.impute import SimpleImputer  # noqa: E402
+from sklearn.pipeline import make_pipeline  # noqa: E402
+from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, StandardScaler  # noqa: E402
 from torch import nn  # noqa: E402
 from torch.utils.data import DataLoader, Dataset  # noqa: E402
 
-from ml.northline import HORIZONS_MINUTES
-from ml.northline.features import build_features, sequence_indices, split_partitions
-from ml.northline.train import metrics, preprocess
+from ml.northline import HORIZONS_MINUTES  # noqa: E402
+from ml.northline.features import build_features, sequence_indices, split_partitions  # noqa: E402
+from ml.northline.train import metrics  # noqa: E402
+
+
+def sequence_preprocess(columns):
+    """Min-max normalize bounded share/occupancy/flag columns and z-score unbounded features."""
+    categorical = ["road_id", "weather_condition"]
+    bounded = [
+        c
+        for c in columns
+        if c not in categorical
+        and (
+            c.startswith(("occupancy", "share_", "vc_ratio", "volume_capacity_ratio"))
+            or c in ("rain_flag", "low_visibility", "weekend", "peak_period", "holiday_peak")
+        )
+    ]
+    unbounded = [c for c in columns if c not in categorical and c not in bounded]
+    return ColumnTransformer(
+        [
+            (
+                "unbounded",
+                make_pipeline(
+                    SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True),
+                    StandardScaler(),
+                ),
+                unbounded,
+            ),
+            (
+                "bounded",
+                make_pipeline(
+                    SimpleImputer(strategy="median", keep_empty_features=True),
+                    MinMaxScaler(feature_range=(0, 1)),
+                ),
+                bounded,
+            ),
+            (
+                "categorical",
+                make_pipeline(
+                    SimpleImputer(strategy="constant", fill_value="unknown"),
+                    OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+                ),
+                categorical,
+            ),
+        ]
+    )
 
 
 class WindowDataset(Dataset):
@@ -39,28 +86,43 @@ class WindowDataset(Dataset):
 
 
 class RecurrentForecaster(nn.Module):
-    def __init__(self, input_size, kind="lstm", hidden_size=24):
+    def __init__(
+        self, input_size, kind="lstm", hidden_size=48, num_layers=1, dropout=0.15, residual=True
+    ):
         super().__init__()
         self.kind = kind
+        self.residual = residual
+        self.input_proj = nn.Sequential(
+            nn.Linear(input_size, hidden_size), nn.LayerNorm(hidden_size), nn.SiLU()
+        )
         recurrent = nn.GRU if kind == "gru" else nn.LSTM
         self.recurrent = recurrent(
-            input_size, hidden_size, num_layers=1, batch_first=True, bidirectional=kind == "bilstm"
+            hidden_size,
+            hidden_size,
+            num_layers=num_layers,
+            batch_first=True,
+            dropout=dropout if num_layers > 1 else 0.0,
+            bidirectional=kind == "bilstm",
         )
-        self.head = nn.Sequential(
-            nn.Dropout(0.15), nn.Linear(hidden_size * (2 if kind == "bilstm" else 1), 1)
-        )
+        width = hidden_size * (2 if kind == "bilstm" else 1)
+        self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(width, 1))
+        self.skip = nn.Linear(input_size, 1) if residual else None
 
     def forward(self, x):
-        _, hidden = self.recurrent(x)
+        projected = self.input_proj(x)
+        _, hidden = self.recurrent(projected)
         if self.kind != "gru":
             hidden = hidden[0]
         state = torch.cat([hidden[-2], hidden[-1]], dim=1) if self.kind == "bilstm" else hidden[-1]
-        return self.head(state).squeeze(-1)
+        out = self.head(state).squeeze(-1)
+        if self.skip is not None:
+            out = out + self.skip(x[:, -1, :]).squeeze(-1)
+        return out
 
 
-def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs):
+def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs, num_layers=1):
     torch.manual_seed(42)
-    network = RecurrentForecaster(input_size, kind, hidden_size)
+    network = RecurrentForecaster(input_size, kind, hidden_size, num_layers=num_layers)
     optimizer = torch.optim.Adam(network.parameters(), lr=learning_rate, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=1, factor=0.5)
     best_loss, patience, best = float("inf"), 0, None
@@ -92,19 +154,20 @@ def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs):
         )
         scheduler.step(validation)
         print(
-            f"{kind} hidden={hidden_size} epoch={epoch + 1} validation={validation:.5f}", flush=True
+            f"{kind} h={hidden_size} L={num_layers} ep={epoch + 1} val={validation:.5f}",
+            flush=True,
         )
-        if validation < best_loss:
+        if validation < best_loss - 1e-6:
             best_loss, patience, best = validation, 0, copy.deepcopy(network.state_dict())
         else:
             patience += 1
-            if patience >= 3:
+            if patience >= 4:
                 break
     network.load_state_dict(best)
     return network, curve, best_loss
 
 
-def train_sequences(observations, horizon, output, epochs=8, length=12):
+def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
     torch.set_num_threads(2)
     torch.use_deterministic_algorithms(True)
     frame, columns = build_features(observations, horizon)
@@ -115,40 +178,58 @@ def train_sequences(observations, horizon, output, epochs=8, length=12):
         .all(axis=1)
     )
     selected = {name: index[eligible.loc[index].to_numpy()] for name, index in partitions.items()}
-    transformer = preprocess(columns)
+    transformer = sequence_preprocess(columns)
     transformer.fit(frame.loc[selected["train"], columns])
     x = transformer.transform(frame[columns]).astype(np.float32)
     raw_y = frame.target_traffic_volume.to_numpy(dtype=np.float32)
     mean, scale = float(np.mean(raw_y[selected["train"]])), float(np.std(raw_y[selected["train"]]))
     y = (raw_y - mean) / max(scale, 1)
-    windows = sequence_indices(frame, length)
-    loaders = {}
-    for name, index in selected.items():
-        subset = windows[np.isin(windows[:, -1], index)]
-        if not np.array_equal(np.sort(subset[:, -1]), np.sort(index)):
-            raise ValueError("Sequence cohort differs from classical cohort")
-        loaders[name] = DataLoader(WindowDataset(x, y, subset), batch_size=512, shuffle=False)
+    loaders_by_len = {}
+    for seq_len in lengths:
+        windows = sequence_indices(frame, seq_len)
+        len_loaders = {}
+        for name, index in selected.items():
+            subset = windows[np.isin(windows[:, -1], index)]
+            if not np.array_equal(np.sort(subset[:, -1]), np.sort(index)):
+                raise ValueError("Sequence cohort differs from classical cohort")
+            len_loaders[name] = DataLoader(
+                WindowDataset(x, y, subset), batch_size=256, shuffle=False
+            )
+        loaders_by_len[seq_len] = len_loaders
     output.mkdir(parents=True, exist_ok=True)
     results = {
         "horizon_minutes": horizon,
         "boundaries": boundaries,
-        "length": length,
+        "candidate_lengths": list(lengths),
         "target_mean": mean,
         "target_scale": scale,
         "models": {},
     }
+    trial_grid = [
+        (lengths[0], 48, 1, 0.002),
+        (lengths[-1], 48, 1, 0.002),
+        (lengths[-1], 48, 2, 0.0015),
+    ]
     for kind in ("lstm", "gru", "bilstm"):
         trials = []
-        for hidden_size, learning_rate in ((24, 0.003), (16, 0.001)):
+        for seq_len, hidden_size, num_layers, learning_rate in trial_grid:
             candidate, curve, validation = fit_network(
-                loaders, x.shape[1], kind, hidden_size, learning_rate, epochs
+                loaders_by_len[seq_len],
+                x.shape[1],
+                kind,
+                hidden_size,
+                learning_rate,
+                epochs,
+                num_layers=num_layers,
             )
             trials.append(
                 {
                     "network": candidate,
                     "training_curve": curve,
                     "best_validation_scaled_mse": validation,
+                    "length": seq_len,
                     "hidden_size": hidden_size,
+                    "num_layers": num_layers,
                     "learning_rate": learning_rate,
                 }
             )
@@ -158,6 +239,8 @@ def train_sequences(observations, horizon, output, epochs=8, length=12):
             winner["training_curve"],
             winner["best_validation_scaled_mse"],
         )
+        win_len = winner["length"]
+        loaders = loaders_by_len[win_len]
         best = network.state_dict()
         network.eval()
         scores, outputs = {}, {}
@@ -186,7 +269,9 @@ def train_sequences(observations, horizon, output, epochs=8, length=12):
             "hyperparameter_trials": [
                 {key: value for key, value in trial.items() if key != "network"} for trial in trials
             ],
+            "length": win_len,
             "hidden_size": winner["hidden_size"],
+            "num_layers": winner["num_layers"],
         }
         torch.save(
             {
@@ -194,7 +279,8 @@ def train_sequences(observations, horizon, output, epochs=8, length=12):
                 "input_size": x.shape[1],
                 "kind": kind,
                 "hidden_size": winner["hidden_size"],
-                "length": length,
+                "num_layers": winner["num_layers"],
+                "length": win_len,
                 "mean": mean,
                 "scale": scale,
                 "horizon_minutes": horizon,
@@ -213,13 +299,18 @@ def main():
         "--data", type=Path, default=Path("data/processed/northline/observations.csv")
     )
     parser.add_argument("--output", type=Path, default=Path("artifacts/northline"))
-    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--epochs", type=int, default=14)
+    parser.add_argument("--lengths", type=int, nargs="+", default=[12, 24])
     parser.add_argument("--horizons", type=int, nargs="+", default=list(HORIZONS_MINUTES))
     args = parser.parse_args()
     observations = pd.read_csv(args.data)
     for horizon in args.horizons:
         train_sequences(
-            observations, horizon, args.output / f"h{horizon}" / "sequences", args.epochs
+            observations,
+            horizon,
+            args.output / f"h{horizon}" / "sequences",
+            args.epochs,
+            lengths=tuple(args.lengths),
         )
 
 

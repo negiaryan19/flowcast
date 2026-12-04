@@ -359,6 +359,28 @@ def test_recurrent_shapes_and_no_future_window_values():
     for kind in ("lstm", "gru", "bilstm"):
         network = RecurrentForecaster(3, kind)
         assert network(torch.zeros(2, 3, 3)).shape == (2,)
+        deep = RecurrentForecaster(3, kind, hidden_size=12, num_layers=2)
+        assert deep(torch.zeros(2, 5, 3)).shape == (2,)
+
+
+def test_sequence_preprocess_applies_minmax_on_bounded_features(northline_source):
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is optional and not installed")
+    from ml.northline.sequence import sequence_preprocess
+
+    data, _, _ = prepare(northline_source)
+    frame, features = build_features(data, 30)
+    parts, _ = split_partitions(frame)
+    tf = sequence_preprocess(features)
+    tf.fit(frame.loc[parts["train"], features])
+    transformed = tf.transform(frame.loc[parts["train"], features])
+    names = tf.get_feature_names_out()
+    bounded_mask = [n.startswith("bounded__") for n in names]
+    assert any(bounded_mask)
+    bounded_vals = transformed[:, bounded_mask]
+    assert np.all((bounded_vals >= -1e-6) & (bounded_vals <= 1.0 + 1e-6))
 
 
 def test_training_control_requires_owner_configuration(monkeypatch):
