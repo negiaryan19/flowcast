@@ -24,6 +24,7 @@ from torch import nn  # noqa: E402
 from torch.utils.data import DataLoader, Dataset  # noqa: E402
 
 from ml.northline import HORIZONS_MINUTES  # noqa: E402
+from ml.northline.data import CLASSES  # noqa: E402
 from ml.northline.features import build_features, sequence_indices, split_partitions  # noqa: E402
 from ml.northline.train import metrics  # noqa: E402
 
@@ -74,15 +75,103 @@ def sequence_preprocess(columns):
 class WindowDataset(Dataset):
     """Materialize only a minibatch of windows, not the full overlapping tensor."""
 
-    def __init__(self, x, y, windows):
-        self.x, self.y, self.windows = x, y, windows
+    def __init__(self, x, y, windows, congestion=None):
+        self.x, self.y, self.windows, self.congestion = x, y, windows, congestion
 
     def __len__(self):
         return len(self.windows)
 
     def __getitem__(self, index):
         window = self.windows[index]
-        return self.x[window], self.y[window[-1]]
+        if self.congestion is None:
+            return self.x[window], self.y[window[-1]]
+        return self.x[window], self.y[window[-1]], self.congestion[window[-1]]
+
+
+class CausalConvBlock(nn.Module):
+    """1D dilated convolution padded strictly on the past side (causal)."""
+
+    def __init__(self, channels, kernel_size=3, dilation=1, dropout=0.15):
+        super().__init__()
+        self.pad = (kernel_size - 1) * dilation
+        self.conv1 = nn.Conv1d(channels, channels, kernel_size, dilation=dilation)
+        self.conv2 = nn.Conv1d(channels, channels, kernel_size, dilation=dilation)
+        self.act = nn.SiLU()
+        self.drop = nn.Dropout(dropout)
+
+    def forward(self, x):
+        residual = x
+        h = nn.functional.pad(x, (self.pad, 0))
+        h = self.drop(self.act(self.conv1(h)))
+        h = nn.functional.pad(h, (self.pad, 0))
+        h = self.drop(self.act(self.conv2(h)))
+        return h + residual
+
+
+class TemporalConvNet(nn.Module):
+    """Causal dilated TCN sequence benchmark matching PRD Section 12.1 stretch option."""
+
+    def __init__(
+        self, input_size, hidden_size=48, num_layers=2, kernel_size=3, dropout=0.15, residual=True
+    ):
+        super().__init__()
+        self.input_proj = nn.Sequential(
+            nn.Linear(input_size, hidden_size), nn.LayerNorm(hidden_size), nn.SiLU()
+        )
+        self.blocks = nn.Sequential(
+            *[
+                CausalConvBlock(
+                    hidden_size, kernel_size=kernel_size, dilation=2**idx, dropout=dropout
+                )
+                for idx in range(num_layers)
+            ]
+        )
+        self.head = nn.Linear(hidden_size, 1)
+        self.skip = nn.Linear(input_size, 1) if residual else None
+
+    def forward_sequence(self, x):
+        h = self.input_proj(x).transpose(1, 2)
+        h = self.blocks(h).transpose(1, 2)
+        out = self.head(h).squeeze(-1)
+        if self.skip is not None:
+            out = out + self.skip(x).squeeze(-1)
+        return out
+
+    def forward(self, x):
+        return self.forward_sequence(x)[:, -1]
+
+
+class MultiTaskRecurrentForecaster(nn.Module):
+    """Dual-head LSTM jointly predicting next-window volume and 4-class congestion logits."""
+
+    def __init__(
+        self, input_size, hidden_size=48, num_layers=1, num_classes=4, dropout=0.15, residual=True
+    ):
+        super().__init__()
+        self.input_proj = nn.Sequential(
+            nn.Linear(input_size, hidden_size), nn.LayerNorm(hidden_size), nn.SiLU()
+        )
+        self.recurrent = nn.LSTM(
+            hidden_size,
+            hidden_size,
+            num_layers=num_layers,
+            batch_first=True,
+            dropout=dropout if num_layers > 1 else 0.0,
+        )
+        self.drop = nn.Dropout(dropout)
+        self.volume_head = nn.Linear(hidden_size, 1)
+        self.congestion_head = nn.Linear(hidden_size, num_classes)
+        self.skip = nn.Linear(input_size, 1) if residual else None
+
+    def forward(self, x):
+        projected = self.input_proj(x)
+        _, (hidden, _) = self.recurrent(projected)
+        state = self.drop(hidden[-1])
+        volume = self.volume_head(state).squeeze(-1)
+        if self.skip is not None:
+            volume = volume + self.skip(x[:, -1, :]).squeeze(-1)
+        congestion_logits = self.congestion_head(state)
+        return volume, congestion_logits
 
 
 class RecurrentForecaster(nn.Module):
@@ -120,9 +209,33 @@ class RecurrentForecaster(nn.Module):
         return out
 
 
+def _build_network(input_size, kind, hidden_size, num_layers):
+    if kind == "tcn":
+        return TemporalConvNet(input_size, hidden_size=hidden_size, num_layers=max(num_layers, 2))
+    if kind == "multitask_lstm":
+        return MultiTaskRecurrentForecaster(
+            input_size, hidden_size=hidden_size, num_layers=num_layers
+        )
+    return RecurrentForecaster(input_size, kind, hidden_size, num_layers=num_layers)
+
+
+def _step_batch(network, kind, item):
+    if kind == "multitask_lstm":
+        batch, vol_target, cong_target = item
+        vol_pred, logits = network(batch)
+        loss = nn.functional.mse_loss(vol_pred, vol_target)
+        valid = cong_target.ge(0)
+        if valid.any():
+            loss = loss + 0.35 * nn.functional.cross_entropy(logits[valid], cong_target[valid])
+        return vol_pred, vol_target, loss
+    batch, vol_target = item[:2]
+    vol_pred = network(batch)
+    return vol_pred, vol_target, nn.functional.mse_loss(vol_pred, vol_target)
+
+
 def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs, num_layers=1):
     torch.manual_seed(42)
-    network = RecurrentForecaster(input_size, kind, hidden_size, num_layers=num_layers)
+    network = _build_network(input_size, kind, hidden_size, num_layers)
     optimizer = torch.optim.Adam(network.parameters(), lr=learning_rate, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=1, factor=0.5)
     best_loss, patience, best = float("inf"), 0, None
@@ -130,9 +243,9 @@ def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs, n
     for epoch in range(epochs):
         network.train()
         total, count = 0.0, 0
-        for batch, target in loaders["train"]:
+        for item in loaders["train"]:
             optimizer.zero_grad()
-            loss = nn.functional.mse_loss(network(batch), target)
+            _, target, loss = _step_batch(network, kind, item)
             loss.backward()
             nn.utils.clip_grad_norm_(network.parameters(), 1)
             optimizer.step()
@@ -141,8 +254,9 @@ def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs, n
         network.eval()
         validation, validation_count = 0.0, 0
         with torch.no_grad():
-            for batch, target in loaders["validation"]:
-                validation += nn.functional.mse_loss(network(batch), target, reduction="sum").item()
+            for item in loaders["validation"]:
+                pred, target, _ = _step_batch(network, kind, item)
+                validation += nn.functional.mse_loss(pred, target, reduction="sum").item()
                 validation_count += len(target)
         validation /= validation_count
         curve.append(
@@ -182,6 +296,8 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
     transformer.fit(frame.loc[selected["train"], columns])
     x = transformer.transform(frame[columns]).astype(np.float32)
     raw_y = frame.target_traffic_volume.to_numpy(dtype=np.float32)
+    cong_map = {name: idx for idx, name in enumerate(CLASSES)}
+    cong_y = frame.target_congestion_level.map(cong_map).fillna(-1).to_numpy(dtype=np.int64)
     mean, scale = float(np.mean(raw_y[selected["train"]])), float(np.std(raw_y[selected["train"]]))
     y = (raw_y - mean) / max(scale, 1)
     loaders_by_len = {}
@@ -193,7 +309,7 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
             if not np.array_equal(np.sort(subset[:, -1]), np.sort(index)):
                 raise ValueError("Sequence cohort differs from classical cohort")
             len_loaders[name] = DataLoader(
-                WindowDataset(x, y, subset), batch_size=256, shuffle=False
+                WindowDataset(x, y, subset, congestion=cong_y), batch_size=256, shuffle=False
             )
         loaders_by_len[seq_len] = len_loaders
     output.mkdir(parents=True, exist_ok=True)
@@ -210,7 +326,7 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
         (lengths[-1], 48, 1, 0.002),
         (lengths[-1], 48, 2, 0.0015),
     ]
-    for kind in ("lstm", "gru", "bilstm"):
+    for kind in ("lstm", "gru", "bilstm", "multitask_lstm", "tcn"):
         trials = []
         for seq_len, hidden_size, num_layers, learning_rate in trial_grid:
             candidate, curve, validation = fit_network(
@@ -246,12 +362,25 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
         scores, outputs = {}, {}
         with torch.no_grad():
             for name in ("validation", "calibration", "test"):
-                predicted, observed = [], []
-                for batch, target in loaders[name]:
-                    predicted.extend((network(batch).numpy() * scale + mean).tolist())
+                predicted, observed, cong_pred, cong_true = [], [], [], []
+                for batch, target, c_target in loaders[name]:
+                    out = network(batch)
+                    vol_out = out[0] if kind == "multitask_lstm" else out
+                    predicted.extend((vol_out.numpy() * scale + mean).tolist())
                     observed.extend((target.numpy() * scale + mean).tolist())
+                    if kind == "multitask_lstm":
+                        cong_pred.extend(out[1].argmax(dim=1).numpy().tolist())
+                        cong_true.extend(c_target.numpy().tolist())
                 outputs[name] = (np.asarray(observed), np.asarray(predicted))
                 scores[name] = metrics(*outputs[name])
+                if kind == "multitask_lstm":
+                    c_arr = np.asarray(cong_true)
+                    p_arr = np.asarray(cong_pred)
+                    valid = c_arr >= 0
+                    if valid.any():
+                        scores[name]["congestion_macro_f1"] = metrics(
+                            c_arr[valid], p_arr[valid], classification=True
+                        )["macro_f1"]
         errors = np.abs(outputs["calibration"][0] - outputs["calibration"][1])
         radius = float(
             np.quantile(

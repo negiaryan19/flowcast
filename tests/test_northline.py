@@ -383,6 +383,33 @@ def test_sequence_preprocess_applies_minmax_on_bounded_features(northline_source
     assert np.all((bounded_vals >= -1e-6) & (bounded_vals <= 1.0 + 1e-6))
 
 
+def test_tcn_is_strictly_causal_and_multitask_emits_dual_heads():
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is optional and not installed")
+    from ml.northline.sequence import MultiTaskRecurrentForecaster, TemporalConvNet
+
+    torch = pytest.importorskip("torch")
+    torch.set_num_threads(1)
+
+    tcn = TemporalConvNet(input_size=4, hidden_size=8, num_layers=2).eval()
+    seq_a = torch.randn(2, 10, 4)
+    seq_b = seq_a.clone()
+    seq_b[:, 6:, :] += 100.0  # Perturb strictly future steps after index 5.
+    with torch.no_grad():
+        out_a = tcn.forward_sequence(seq_a)
+        out_b = tcn.forward_sequence(seq_b)
+    assert out_a.shape == (2, 10)
+    assert tcn(seq_a).shape == (2,)
+    assert torch.allclose(out_a[:, :6], out_b[:, :6], atol=1e-5)
+
+    mtl = MultiTaskRecurrentForecaster(input_size=4, hidden_size=8, num_layers=1)
+    vol, logits = mtl(seq_a)
+    assert vol.shape == (2,)
+    assert logits.shape == (2, 4)
+
+
 def test_training_control_requires_owner_configuration(monkeypatch):
     from ml.northline import jobs
 
