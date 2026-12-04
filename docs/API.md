@@ -72,3 +72,15 @@ Missing key or unavailable provider/evidence returns 503. Stale client issue/mod
 - `POST /api/v1/auth/logout`: removes session and clears cookie.
 
 SQLite local persistence and ownership are verified. Production PostgreSQL connectivity/migrations, account recovery and deployment remain separately unverified.
+
+## Northline multi-segment corridor analytics
+
+Implemented in `api/northline.py` and `ml/northline/service.py`. Read-only routes exposing the 25-segment, 30-minute Northline historical corridor replay at horizons **30, 60, 90, and 120** minutes across five targets (`traffic_volume` in veh/30min, `avg_speed`, `travel_time`, `congestion_level`, `accident_risk`). Public upload and retraining stay outside the web API (`ml/northline/jobs.py` requires local owner opt-in). Missing local data/artifacts return HTTP 503 without leaking filesystem paths; invalid horizons/inputs return HTTP 422.
+
+- `GET /api/v1/northline/summary`: segment directory, data-quality counts, horizons, and partition boundaries.
+- `GET /api/v1/northline/forecast?road_id=NL-001&horizon=30&issue_time=...`: forecast, intervals, actual (when retained), and target identity (`target_time = issue_time + horizon`).
+- `GET /api/v1/northline/history?road_id=NL-001&limit=96`: 1–1000 historical half-hour rows for the selected segment.
+- `GET /api/v1/northline/evaluation?horizon=30`: candidate metrics, validation/test splits, baseline comparisons, interval calibration/coverage, sequence benchmark, and per-segment breakdown.
+- `GET /api/v1/northline/explanation?road_id=NL-001&horizon=30&issue_time=...`: TreeSHAP feature contributions on the selected volume model and global feature importance.
+- `GET /api/v1/northline/monitoring?road_id=NL-001&horizon=30&as_of=...`: strictly chronological as-of replay window metrics using only targets available by `as_of`.
+- `GET /api/v1/northline/scenario?road_id=NL-001&horizon=30&issue_time=...&temperature=25&rainfall=5&visibility=1000`: bounded counterfactual weather override (`temperature` -60..60 °C, `rainfall` 0..300 mm, `visibility` 0..100000 m) holding non-weather features fixed.

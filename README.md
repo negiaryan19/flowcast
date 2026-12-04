@@ -66,7 +66,22 @@ The project uses [Metro Interstate Traffic Volume](https://archive.ics.uci.edu/d
 
 All five artifacts were retrained using strict target-availability purging and separate calibration. Random Forest won validation at each horizon. Held-out MAE is **135.71 / 172.52 / 189.48 / 205.66 / 204.59 vehicles/hour** for +1h/+3h/+6h/+12h/+24h. +1h RMSE is **208.65**, WAPE **4.04%**, and empirical 90% interval coverage **94.69%**. Coverage is not an accuracy score.
 
-See [MODEL_CARD.md](MODEL_CARD.md) for all metrics, baselines, target-timestamp diagnostics, and subgroup interval coverage, [the evaluation snapshot](docs/evaluation-2026-12-02.json) for exact split/count/version evidence, and [the mentor report](MENTOR_REVIEW_REPORT.md) for **158 backend checks** (`150` unit/API + `5` artifact + `3` PostgreSQL 17), **19 Playwright browser tests**, and passing lint/typecheck/build/clean-Docker smoke verification. Real Gemini network execution and live hosted Render/Supabase deployment remain unverified without cloud/provider credentials.
+See [MODEL_CARD.md](MODEL_CARD.md) for UCI V2 metrics, baselines, target-timestamp diagnostics, and subgroup interval coverage, [the evaluation snapshot](docs/evaluation-2026-12-02.json) for exact split/count/version evidence, and [the mentor report](MENTOR_REVIEW_REPORT.md) for UCI readiness verification. Live Gemini calls and hosted Supabase/Render/Vercel deploys await credentials and owner approval.
+
+## Northline Corridor Extension (30–120 min multi-segment + Streamlit)
+
+Alongside the hourly I-94 benchmark, FlowCast integrates the 25-segment Northline Corridor assignment pipeline (`traffic_sensor_log.csv`, `weather_observations.csv`, `calendar_events.csv`) without modifying source files or UCI models:
+
+- **Cleaning & causal features**: [ml/northline/data.py](ml/northline/data.py) and [ml/northline/features.py](ml/northline/features.py) deduplicate 1,767 records, log physically invalid fields to `rejected.csv`, keep 4,499 missing windows un-imputed across a 181,200-row half-hour grid, join hour-end weather (`100%` key coverage) and calendar flags, and purge overlapping partition targets.
+- **Models & sequence benchmark**: [ml/northline/train.py](ml/northline/train.py), [ml/northline/tuning.py](ml/northline/tuning.py), and [ml/northline/sequence.py](ml/northline/sequence.py) benchmark 5 targets (`traffic_volume`, `avg_speed`, `travel_time`, `congestion_level`, `accident_risk`) using 2-fold purged expanding CV inside `train` plus PyTorch `LSTM`/`GRU`/`BiLSTM` trained from scratch.
+- **Serving & UI**: [api/northline.py](api/northline.py) routes, React `Northline corridor` view ([frontend/src/components/Northline.tsx](frontend/src/components/Northline.tsx)), EDA notebook ([notebooks/01_northline_eda.ipynb](notebooks/01_northline_eda.ipynb)), and the 12-view Streamlit app ([dashboard/northline.py](dashboard/northline.py)).
+- **Traceability & honest results**: See [docs/NORTHLINE_REQUIREMENTS.md](docs/NORTHLINE_REQUIREMENTS.md) and [docs/NORTHLINE_EVALUATION.md](docs/NORTHLINE_EVALUATION.md) for measured performance (`9.47%–10.27%` volume MAPE `<= 12%`, `2.343s` full-corridor inference, plus unmet macro-F1 / risk ROC-AUC / DL-vs-ML gaps).
+
+```bash
+python -m pip install -r requirements-northline.txt
+python -m ml.northline.pipeline --source /path/to/supplied-folder
+streamlit run dashboard/northline.py
+```
 
 ## Project documents
 

@@ -21,7 +21,9 @@ npm run build
 npm run test:e2e
 ```
 
-The backend suite exercises **150** standard tests, **5** opt-in real-artifact checks (`FLOWCAST_VERIFY_ARTIFACTS=true`), and **3** PostgreSQL 17 integration tests (`FLOWCAST_TEST_DATABASE_URL`, skipped when unset). Switching dev test dependency `httpx` to `httpx2==2.17.1` resolves Starlette's `StarletteDeprecationWarning` for `TestClient`, leaving one upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` that is neither hidden nor fatal. Playwright passes **19** browser tests using local Chrome, alongside 1 frontend configuration test (`node --test tests/config.test.mjs`), Ruff linting, Prettier, TypeScript, production Vite build (with expected lazy `MapLibre` chunk size advisory), and a clean-context Docker build/smoke test (`PORT=10000`).
+The backend suite exercises **150** UCI unit/API tests, **14** Northline unit/API checks (`+1` opt-in `FLOWCAST_VERIFY_NORTHLINE=true` integration check across all 4 horizons), **5** opt-in UCI real-artifact checks (`FLOWCAST_VERIFY_ARTIFACTS=true`), and **3** PostgreSQL 17 integration tests (`FLOWCAST_TEST_DATABASE_URL`, skipped when unset) — **173** total backend tests when all local artifacts and Postgres are enabled (`170 passed, 3 skipped` without Postgres). Switching dev test dependency `httpx` to `httpx2==2.17.1` resolves Starlette's `StarletteDeprecationWarning` for `TestClient`, leaving one upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` that is neither hidden nor fatal.
+
+Playwright passes **21** browser tests (`19` core UCI/readiness + `2` `northline.spec.ts` checks when `FLOWCAST_VERIFY_NORTHLINE=true`), alongside `node --test tests/config.test.mjs`, Streamlit 12-view `AppTest` verification on `dashboard/northline.py`, Ruff linting, Prettier, TypeScript, production Vite build (with expected lazy `MapLibre` chunk size advisory), and a clean-context Docker build/smoke test (`PORT=10000`).
 
 ## Reproduce training when source or pipeline changes
 
