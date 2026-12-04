@@ -79,6 +79,15 @@ def evaluate_row(row, bundle, weather=None):
         )
     if bundle["target"] == "accident_risk":
         value = probability[list(model.classes_).index(1)] if probability else value
+    elif (
+        bundle["target"] == "congestion_level"
+        and probability is not None
+        and bundle.get("class_multipliers") is not None
+    ):
+        scaled = np.asarray(probability, dtype=float) * np.asarray(
+            bundle["class_multipliers"], dtype=float
+        )
+        value = float(np.argmax(scaled))
     return value, probability
 
 

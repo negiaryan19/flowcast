@@ -122,6 +122,49 @@ def metrics(y, prediction, classification=False, probabilities=None, risk=False)
     return result
 
 
+def apply_class_multipliers(probabilities, multipliers):
+    scores = np.asarray(probabilities, dtype=float) * np.asarray(multipliers, dtype=float)
+    return np.argmax(scores, axis=1)
+
+
+def fit_class_multipliers(y, probabilities):
+    """Coordinate-search class multipliers maximizing validation macro-F1 only."""
+    proba = np.asarray(probabilities, dtype=float)
+    labels = list(range(proba.shape[1]))
+    weights = np.ones(proba.shape[1], dtype=float)
+    baseline = float(f1_score(y, np.argmax(proba, axis=1), average="macro", zero_division=0))
+    best = baseline
+    grid = np.linspace(0.5, 2.0, 31)
+    for _ in range(2):
+        improved = False
+        for idx in labels:
+            current = weights[idx]
+            for factor in grid:
+                trial = weights.copy()
+                trial[idx] = factor
+                score = float(
+                    f1_score(
+                        y,
+                        apply_class_multipliers(proba, trial),
+                        average="macro",
+                        labels=labels,
+                        zero_division=0,
+                    )
+                )
+                if score > best + 1e-6:
+                    best = score
+                    weights[idx] = float(factor)
+                    improved = True
+            if weights[idx] == current and abs(current - 1.0) < 1e-9:
+                weights[idx] = 1.0
+        if not improved:
+            break
+    if best <= baseline + 1e-6:
+        weights = np.ones(proba.shape[1], dtype=float)
+        best = baseline
+    return [round(float(w), 4) for w in weights], baseline, best
+
+
 def candidates(classification, include_xgboost=True, congestion=False):
     if classification:
         models = {
@@ -277,6 +320,26 @@ def train_horizon(observations, horizon, output):
 
         champion = min(benchmark, key=objective)
         model = fitted.get(champion)
+        class_multipliers = None
+        threshold_info = {}
+        if target == "congestion_level" and model is not None and hasattr(model, "predict_proba"):
+            val_proba = model.predict_proba(x["validation"])
+            class_multipliers, val_raw, val_tuned = fit_class_multipliers(
+                labels["validation"], val_proba
+            )
+            test_proba = model.predict_proba(x["test"])
+            raw_test = benchmark[champion]["test"]
+            tuned_pred = apply_class_multipliers(test_proba, class_multipliers)
+            tuned_test = metrics(labels["test"], tuned_pred, classification=True)
+            benchmark[champion]["test_uncalibrated"] = raw_test
+            benchmark[champion]["test"] = tuned_test
+            threshold_info = {
+                "multipliers": class_multipliers,
+                "validation_raw_macro_f1": val_raw,
+                "validation_tuned_macro_f1": val_tuned,
+                "test_raw_macro_f1": raw_test["macro_f1"],
+                "test_tuned_macro_f1": tuned_test["macro_f1"],
+            }
 
         def predict(
             partition,
@@ -286,8 +349,13 @@ def train_horizon(observations, horizon, output):
             champion=champion,
             seasonal=seasonal,
             selected=selected,
+            class_multipliers=class_multipliers,
         ):
             if model is not None:
+                if class_multipliers is not None and hasattr(model, "predict_proba"):
+                    return apply_class_multipliers(
+                        model.predict_proba(x[partition]), class_multipliers
+                    )
                 return model.predict(x[partition])
             return (
                 (persistence if champion == "persistence" else seasonal)
@@ -319,6 +387,7 @@ def train_horizon(observations, horizon, output):
             "champion": champion,
             "candidates": benchmark,
             "intervals": interval_report,
+            "threshold_tuning": threshold_info,
             "segments": subgroup,
             "partition_counts": {k: len(v) for k, v in selected.items()},
         }
@@ -331,6 +400,7 @@ def train_horizon(observations, horizon, output):
             "horizon_minutes": horizon,
             "version": report["version"],
             "interval_radii": radii,
+            "class_multipliers": class_multipliers,
             "boundaries": boundaries,
             "classification": classification,
         }

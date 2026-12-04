@@ -162,6 +162,58 @@ def test_class_weighted_congestion_candidates_tune_cleanly(northline_source):
     assert tuned.get_params()["class_weight"] == "balanced"
 
 
+def test_validation_threshold_multiplier_optimization_and_serving():
+    from sklearn.metrics import f1_score
+
+    from ml.northline import service
+    from ml.northline.train import apply_class_multipliers, fit_class_multipliers
+
+    # Class 2 is slightly penalized below 0.50 in raw argmax despite true label 2.
+    y_val = np.array([0, 0, 1, 1, 2, 2, 3, 3])
+    proba = np.array(
+        [
+            [0.8, 0.1, 0.05, 0.05],
+            [0.7, 0.2, 0.05, 0.05],
+            [0.1, 0.7, 0.1, 0.1],
+            [0.1, 0.6, 0.2, 0.1],
+            [0.1, 0.45, 0.35, 0.1],
+            [0.1, 0.42, 0.38, 0.1],
+            [0.05, 0.05, 0.1, 0.8],
+            [0.05, 0.05, 0.2, 0.7],
+        ]
+    )
+    raw_f1 = f1_score(y_val, proba.argmax(axis=1), average="macro")
+    multipliers, baseline, tuned = fit_class_multipliers(y_val, proba)
+    assert baseline == pytest.approx(raw_f1)
+    assert tuned > baseline
+    assert apply_class_multipliers(proba, multipliers)[4] == 2
+
+    class _DummyModel:
+        classes_ = np.array([0, 1, 2, 3])
+
+        def predict(self, x):
+            return np.argmax(self.predict_proba(x), axis=1)
+
+        def predict_proba(self, x):
+            return np.array([[0.1, 0.45, 0.35, 0.1]] * len(x))
+
+    class _IdentityTF:
+        def transform(self, x):
+            return np.zeros((len(x), 1))
+
+    row = pd.DataFrame([{"x": 1.0}])
+    bundle = {
+        "model": _DummyModel(),
+        "preprocessor": _IdentityTF(),
+        "features": ["x"],
+        "champion": "dummy",
+        "target": "congestion_level",
+        "class_multipliers": multipliers,
+    }
+    pred, _ = service.evaluate_row(row, bundle)
+    assert int(pred) == 2
+
+
 def test_future_values_do_not_change_issue_features(northline_source):
     data, _, _ = prepare(northline_source)
     before, features = build_features(data, 60)
