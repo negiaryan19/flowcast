@@ -9,6 +9,7 @@ import {
   signOut,
 } from "./api";
 import { Login } from "./components/Login";
+import { Northline } from "./components/Northline";
 import { Brand, Icon } from "./components/Icons";
 import type { IconName } from "./components/Icons";
 import { TrafficChart } from "./components/TrafficChart";
@@ -30,6 +31,7 @@ const TrafficMap = lazy(() =>
 );
 type DashboardData = Awaited<ReturnType<typeof loadDashboard>>;
 type View =
+  | "northline"
   | "overview"
   | "network"
   | "history"
@@ -51,6 +53,7 @@ const navigation: {
   { id: "history", label: "Forecast history", icon: "clock" },
   { id: "intelligence", label: "Traffic intelligence", icon: "chart" },
   { id: "models", label: "Model lab", icon: "layers" },
+  { id: "northline", label: "Northline corridor", icon: "map" },
   { id: "copilot", label: "AI Copilot", icon: "wave" },
   { id: "health", label: "System health", icon: "shield", group: "MANAGE" },
   { id: "reports", label: "Reports", icon: "file" },
@@ -58,6 +61,7 @@ const navigation: {
   { id: "settings", label: "Settings", icon: "settings" },
 ];
 const descriptions: Record<View, string> = {
+  northline: "Multi-segment historical forecasts at 30–120 minutes.",
   overview: "A little perspective. A clearer road ahead.",
   network: "Explore the geography behind your forecast.",
   history: "Every observation. Every forecast. The full picture.",
@@ -501,7 +505,12 @@ function Workspace({
           <div className="source-status">
             <span className="status-dot" />
             <span>
-              Historical research mode<small>UCI · Minnesota, USA</small>
+              Historical research mode
+              <small>
+                {view === "northline"
+                  ? "Northline · assignment dataset"
+                  : "UCI · Minnesota, USA"}
+              </small>
             </span>
           </div>
           <button className="account-button" onClick={() => go("settings")}>
@@ -713,44 +722,48 @@ function Workspace({
               </h1>
               <p>{descriptions[view]}</p>
             </div>
-            <div className="page-actions">
-              {data && (
-                <span className="date-pill">
-                  <Icon name="calendar" size={17} />
-                  {sourceTime(selectedTimestamp, true).split(",")[0]}
-                </span>
-              )}
-              <label className="horizon-select">
-                <span>Forecast horizon</span>
-                <select
-                  value={selectedHorizon}
-                  onChange={(event) =>
-                    setSelectedHorizon(Number(event.target.value))
-                  }
-                  aria-label="Forecast horizon"
+            {view !== "northline" && (
+              <div className="page-actions">
+                {data && (
+                  <span className="date-pill">
+                    <Icon name="calendar" size={17} />
+                    {sourceTime(selectedTimestamp, true).split(",")[0]}
+                  </span>
+                )}
+                <label className="horizon-select">
+                  <span>Forecast horizon</span>
+                  <select
+                    value={selectedHorizon}
+                    onChange={(event) =>
+                      setSelectedHorizon(Number(event.target.value))
+                    }
+                    aria-label="Forecast horizon"
+                  >
+                    {availableHorizons.map((horizon) => (
+                      <option key={horizon} value={horizon}>
+                        +{horizon} hour{horizon === 1 ? "" : "s"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="primary-button"
+                  onClick={() => {
+                    if (data) {
+                      exportHistory(points);
+                      notify("Forecast history exported as CSV.");
+                    }
+                  }}
+                  disabled={!data}
                 >
-                  {availableHorizons.map((horizon) => (
-                    <option key={horizon} value={horizon}>
-                      +{horizon} hour{horizon === 1 ? "" : "s"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                className="primary-button"
-                onClick={() => {
-                  if (data) {
-                    exportHistory(points);
-                    notify("Forecast history exported as CSV.");
-                  }
-                }}
-                disabled={!data}
-              >
-                <Icon name="download" size={16} /> Export data
-              </button>
-            </div>
+                  <Icon name="download" size={16} /> Export data
+                </button>
+              </div>
+            )}
           </div>
-          {error ? (
+          {view === "northline" ? (
+            <Northline />
+          ) : error ? (
             <section className="error-state" role="alert">
               <Icon name="activity" size={35} />
               <h2>Let’s reconnect your forecast.</h2>
