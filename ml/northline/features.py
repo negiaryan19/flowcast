@@ -1,0 +1,167 @@
+"""Causal features and globally chronological, purged Northline partitions."""
+
+import numpy as np
+import pandas as pd
+
+from ml.northline import HORIZONS_MINUTES
+
+TARGETS = ("traffic_volume", "avg_speed", "travel_time", "congestion_level", "accident_risk")
+
+
+def build_features(observations: pd.DataFrame, horizon_minutes: int):
+    """Issue time is the end of the latest completed 30-minute observation.
+
+    Target time denotes the START of a future window at issue + horizon. Target
+    availability is target + 30min. Missing windows stay in the grid, so shifts
+    represent elapsed time rather than the next available observation.
+    """
+    if horizon_minutes not in HORIZONS_MINUTES:
+        raise ValueError(f"Unsupported horizon: {horizon_minutes}")
+    data = observations.copy()
+    data["timestamp"] = pd.to_datetime(data.timestamp)
+    data = data.sort_values(["road_id", "timestamp"]).reset_index(drop=True)
+    if data.duplicated(["road_id", "timestamp"]).any():
+        raise ValueError("Duplicate segment timestamps")
+    spacing = data.groupby("road_id").timestamp.diff().dropna()
+    if not spacing.eq(pd.Timedelta(minutes=30)).all():
+        raise ValueError("Features require the complete half-hour segment grid")
+    group = data.groupby("road_id", sort=False)
+    result = data[["road_id"]].copy()
+    result["issue_time"] = data.timestamp + pd.Timedelta(minutes=30)
+    result["target_time"] = result.issue_time + pd.Timedelta(minutes=horizon_minutes)
+    result["target_available_time"] = result.target_time + pd.Timedelta(minutes=30)
+    result["horizon_minutes"] = horizon_minutes
+    features = ["road_id"]
+    for column in ("traffic_volume", "avg_speed", "occupancy", "travel_time", "accident_count"):
+        for lag in (0, 1, 2, 48, 336):
+            name = f"{column}_lag_{lag}"
+            result[name] = group[column].shift(lag)
+            features.append(name)
+        for window in (4, 8):
+            name = f"{column}_mean_{window}"
+            result[name] = group[column].transform(
+                lambda values, size=window: values.rolling(size, min_periods=1).mean()
+            )
+            features.append(name)
+            if column in ("traffic_volume", "avg_speed"):
+                std_name = f"{column}_std_{window}"
+                result[std_name] = group[column].transform(
+                    lambda values, size=window: values.rolling(size, min_periods=2).std()
+                )
+                features.append(std_name)
+    for column in ("road_capacity", "public_holiday", "event_flag", "roadwork_flag"):
+        result[column] = data[column]
+        features.append(column)
+    result["volume_capacity_ratio"] = data.traffic_volume / (data.road_capacity / 2)
+    features.append("volume_capacity_ratio")
+    # Hourly accumulated weather is unavailable until the following clock hour.
+    weather_columns = [
+        "weather_station_id",
+        "weather_timestamp",
+        "temperature",
+        "rainfall",
+        "visibility",
+        "weather_condition",
+    ]
+    weather = (
+        data[weather_columns].drop_duplicates(["weather_station_id", "weather_timestamp"]).copy()
+    )
+    weather["weather_available_time"] = pd.to_datetime(weather.weather_timestamp) + pd.Timedelta(
+        hours=1
+    )
+    left = result[["issue_time"]].assign(
+        weather_station_id=data.weather_station_id, row_id=np.arange(len(data))
+    )
+    joined = pd.merge_asof(
+        left.sort_values("issue_time"),
+        weather.sort_values("weather_available_time"),
+        left_on="issue_time",
+        right_on="weather_available_time",
+        by="weather_station_id",
+        tolerance=pd.Timedelta(hours=2),
+        direction="backward",
+    ).sort_values("row_id")
+    for column in ("temperature", "rainfall", "visibility", "weather_condition"):
+        result[column] = joined[column].to_numpy()
+        features.append(column)
+    result["weather_available_time"] = joined.weather_available_time.to_numpy()
+    result["rain_flag"] = result.rainfall.gt(0).astype(float).where(result.rainfall.notna())
+    result["low_visibility"] = (
+        result.visibility.lt(1000).astype(float).where(result.visibility.notna())
+    )
+    result["weekend"] = result.target_time.dt.dayofweek.ge(5).astype(float)
+    result["peak_period"] = result.target_time.dt.hour.isin([7, 8, 9, 17, 18, 19]).astype(float)
+    result["holiday_peak"] = result.public_holiday * result.peak_period
+    result["capacity_headroom"] = data.road_capacity / 2 - data.traffic_volume
+    features += [
+        "rain_flag",
+        "low_visibility",
+        "weekend",
+        "peak_period",
+        "holiday_peak",
+        "capacity_headroom",
+    ]
+    for period, values in (
+        (24, result.target_time.dt.hour + result.target_time.dt.minute / 60),
+        (7, result.target_time.dt.dayofweek),
+    ):
+        for operation, function in (("sin", np.sin), ("cos", np.cos)):
+            name = f"calendar_{period}_{operation}"
+            result[name] = function(2 * np.pi * values / period)
+            features.append(name)
+    steps = horizon_minutes // 30 + 1
+    for column in TARGETS:
+        raw_column = "accident_count" if column == "accident_risk" else column
+        target = group[raw_column].shift(-steps)
+        if column == "accident_risk":
+            target = target.gt(0).astype(float).where(target.notna())
+        result[f"target_{column}"] = target
+        result[f"persistence_{column}"] = data[raw_column]
+        if column == "accident_risk":
+            result[f"persistence_{column}"] = (
+                data.accident_count.gt(0).astype(float).where(data.accident_count.notna())
+            )
+        seasonal = group[raw_column].shift(336 - steps)
+        if column == "accident_risk":
+            seasonal = seasonal.gt(0).astype(float).where(seasonal.notna())
+        result[f"seasonal_{column}"] = seasonal
+    return result, features
+
+
+def split_partitions(frame: pd.DataFrame):
+    """70/10/10/10 by common issue timestamps; purge unavailable future labels."""
+    times = np.sort(frame.issue_time.unique())
+    if len(times) < 20:
+        raise ValueError("At least 20 issue timestamps required")
+    boundaries = [pd.Timestamp(times[int(len(times) * ratio)]) for ratio in (0.7, 0.8, 0.9)]
+    partitions = {}
+    lower = pd.Timestamp(times[0])
+    for name, upper in zip(("train", "validation", "calibration"), boundaries, strict=True):
+        partitions[name] = frame.index[
+            frame.issue_time.ge(lower)
+            & frame.issue_time.lt(upper)
+            & frame.target_available_time.lt(upper)
+        ].to_numpy()
+        lower = upper
+    partitions["test"] = frame.index[frame.issue_time.ge(lower)].to_numpy()
+    return partitions, {
+        name: value.isoformat()
+        for name, value in zip(
+            ("validation_start", "calibration_start", "test_start"), boundaries, strict=True
+        )
+    }
+
+
+def sequence_indices(frame: pd.DataFrame, length: int = 48):
+    """Index windows within one segment only; never concatenate segment boundaries."""
+    if length < 1:
+        raise ValueError("Sequence length must be positive")
+    windows = []
+    for _, segment in frame.groupby("road_id", sort=False):
+        indices = segment.sort_values("issue_time").index.to_numpy()
+        times = segment.loc[indices, "issue_time"]
+        if not times.diff().dropna().eq(pd.Timedelta(minutes=30)).all():
+            raise ValueError("Sequence contains missing or duplicate timestamps")
+        if len(indices) >= length:
+            windows.append(np.lib.stride_tricks.sliding_window_view(indices, length))
+    return np.concatenate(windows) if windows else np.empty((0, length), dtype=int)

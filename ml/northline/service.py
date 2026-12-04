@@ -1,0 +1,307 @@
+"""Shared local Northline inference for FastAPI and the Streamlit companion."""
+
+import json
+from functools import lru_cache
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+from threadpoolctl import threadpool_limits
+
+from ml.northline.data import CLASSES
+from ml.northline.features import TARGETS, build_features
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = ROOT / "data/processed/northline"
+ARTIFACTS = ROOT / "artifacts/northline"
+UNITS = {
+    "traffic_volume": "vehicles/30 minutes",
+    "avg_speed": "km/h",
+    "travel_time": "minutes",
+    "congestion_level": "class",
+    "accident_risk": "probability",
+}
+
+
+@lru_cache(maxsize=1)
+def observations():
+    return pd.read_csv(DATA / "observations.csv")
+
+
+@lru_cache(maxsize=4)
+def feature_table(horizon):
+    return build_features(observations(), horizon)[0]
+
+
+@lru_cache(maxsize=20)
+def artifact(horizon, target):
+    bundle = joblib.load(ARTIFACTS / f"h{horizon}" / f"{target}.joblib")
+    if bundle["model"] is not None and "n_jobs" in bundle["model"].get_params():
+        bundle["model"].set_params(n_jobs=1)
+    return bundle
+
+
+def summary():
+    data = observations()
+    segments = data[["road_id", "road_name", "latitude", "longitude"]].drop_duplicates()
+    return {
+        "segments": segments.to_dict("records"),
+        "horizons_minutes": [30, 60, 90, 120],
+        "quality": json.loads((DATA / "quality.json").read_text()),
+        "mode": "historical assignment data; no live feed",
+        "time_basis": "source local time; timezone not specified in source",
+    }
+
+
+def evaluate_row(row, bundle, weather=None):
+    if bundle["model"] is None:
+        if weather:
+            raise ValueError("Selected baseline does not use weather inputs")
+        kind = "persistence" if bundle["champion"] == "persistence" else "seasonal"
+        value = row.iloc[0][f"{kind}_{bundle['target']}"]
+        if bundle["target"] == "congestion_level":
+            value = CLASSES.index(value) if value in CLASSES else np.nan
+        return float(value), None
+    features = row[bundle["features"]].copy()
+    for key, value in (weather or {}).items():
+        features[key] = value
+    if weather and "rainfall" in weather and "rain_flag" in features:
+        features["rain_flag"] = float(weather["rainfall"] > 0)
+    if weather and "visibility" in weather and "low_visibility" in features:
+        features["low_visibility"] = float(weather["visibility"] < 1000)
+    x = bundle["preprocessor"].transform(features)
+    model = bundle["model"]
+    with threadpool_limits(limits=1):
+        value = float(model.predict(x)[0])
+        probability = (
+            model.predict_proba(x)[0].tolist() if hasattr(model, "predict_proba") else None
+        )
+    if bundle["target"] == "accident_risk":
+        value = probability[list(model.classes_).index(1)] if probability else value
+    return value, probability
+
+
+def selected_row(road_id, horizon, issue_time=None):
+    table = feature_table(horizon)
+    selected = table.loc[table.road_id.eq(road_id)]
+    if selected.empty:
+        raise ValueError("Unknown road segment")
+    if issue_time:
+        timestamp = pd.Timestamp(issue_time)
+        if timestamp.tzinfo is not None:
+            raise ValueError("Use source-local timestamp without an invented timezone")
+        selected = selected.loc[selected.issue_time.eq(timestamp)]
+    else:
+        selected = selected.loc[selected.target_traffic_volume.notna()].tail(1)
+    if selected.empty:
+        raise ValueError("No observation context for the selected issue time")
+    test_start = pd.Timestamp(artifact(horizon, "traffic_volume")["boundaries"]["test_start"])
+    if selected.iloc[-1].issue_time < test_start:
+        raise ValueError(
+            f"Forecast replay starts at held-out test boundary {test_start.isoformat()}"
+        )
+    return selected.tail(1)
+
+
+def forecast(road_id, horizon, issue_time=None, weather=None):
+    row = selected_row(road_id, horizon, issue_time)
+    return forecast_from_row(row, horizon, weather)
+
+
+def forecast_from_row(row, horizon, weather=None):
+    road_id = str(row.iloc[0].road_id)
+    identity = {
+        "road_id": road_id,
+        "horizon_minutes": horizon,
+        "issue_time": row.iloc[0].issue_time.isoformat(),
+        "target_time": row.iloc[0].target_time.isoformat(),
+        "target_available_time": row.iloc[0].target_available_time.isoformat(),
+    }
+    result = {"identity": identity, "mode": "historical replay", "targets": {}}
+    for target in TARGETS:
+        bundle = artifact(horizon, target)
+        value, probabilities = evaluate_row(row, bundle)
+        observed = row.iloc[0][f"target_{target}"]
+        observed = None if pd.isna(observed) else observed
+        prediction = (
+            CLASSES[int(value)]
+            if target == "congestion_level" and np.isfinite(value)
+            else value
+            if np.isfinite(value)
+            else None
+        )
+        result["targets"][target] = {
+            "forecast": prediction,
+            "observed": observed,
+            "units": UNITS[target],
+            "model": bundle["champion"],
+            "model_version": bundle["version"],
+            "class_probabilities": probabilities,
+            "prediction_intervals": {
+                level: [value - radius, value + radius]
+                for level, radius in bundle["interval_radii"].items()
+                if np.isfinite(value)
+            },
+        }
+        if weather and not bundle["classification"] and bundle["model"] is not None:
+            simulated, _ = evaluate_row(row, bundle, weather)
+            result["targets"][target]["scenario"] = {
+                "simulated": simulated,
+                "difference": simulated - value,
+                "interpretation": "model estimate under changed available-weather inputs",
+            }
+    return result
+
+
+def forecast_uploaded(observations_frame, road_id, horizon):
+    """Validate externally supplied history and apply local models, without persisting uploads."""
+    if road_id not in {item["road_id"] for item in summary()["segments"]}:
+        raise ValueError("Only trained Northline segments are supported")
+    table, _ = build_features(observations_frame, horizon)
+    row = table.loc[table.road_id.eq(road_id)].tail(1)
+    if row.empty or pd.isna(row.iloc[0].traffic_volume_lag_0):
+        raise ValueError("Latest completed traffic observation is missing")
+    if pd.isna(row.iloc[0].traffic_volume_lag_336):
+        raise ValueError("Upload at least eight days of segment history including the weekly lag")
+    boundary = pd.Timestamp(artifact(horizon, "traffic_volume")["boundaries"]["test_start"])
+    if row.iloc[0].issue_time < boundary:
+        raise ValueError("Uploaded issue time precedes the model's held-out period")
+    result = forecast_from_row(row, horizon)
+    result["mode"] = "forecast from uploaded observations; provenance supplied by uploader"
+    return result
+
+
+def history(road_id, limit=96):
+    data = observations()
+    selected = data.loc[data.road_id.eq(road_id)].tail(limit)
+    columns = [
+        "timestamp",
+        "traffic_volume",
+        "avg_speed",
+        "congestion_level",
+        "travel_time",
+        "accident_count",
+        "temperature",
+        "rainfall",
+        "visibility",
+        "observed_window",
+    ]
+    return json.loads(selected[columns].to_json(orient="records"))
+
+
+def evaluation(horizon):
+    return json.loads((ARTIFACTS / f"h{horizon}" / "evaluation.json").read_text())
+
+
+def explanation(road_id, horizon, issue_time):
+    """Tree SHAP on the identical preprocessed row and volume champion."""
+    import shap
+
+    row = selected_row(road_id, horizon, issue_time)
+    bundle = artifact(horizon, "traffic_volume")
+    model = bundle["model"]
+    if model is None or bundle["champion"] in ("linear", "numpy_gradient_descent"):
+        return {"available": False, "reason": "Selected model does not support Tree SHAP"}
+    x = bundle["preprocessor"].transform(row[bundle["features"]])
+    with threadpool_limits(limits=1):
+        explainer = shap.TreeExplainer(model)
+        values = np.asarray(explainer.shap_values(x)).reshape(-1)
+    names = bundle["preprocessor"].get_feature_names_out()
+    contributions = sorted(
+        [
+            {"feature": str(name), "contribution": float(value)}
+            for name, value in zip(names, values, strict=True)
+        ],
+        key=lambda item: abs(item["contribution"]),
+        reverse=True,
+    )
+    prediction, _ = evaluate_row(row, bundle)
+    return {
+        "available": True,
+        "method": "Tree SHAP",
+        "road_id": road_id,
+        "horizon_minutes": horizon,
+        "issue_time": row.iloc[0].issue_time.isoformat(),
+        "target_time": row.iloc[0].target_time.isoformat(),
+        "model_version": bundle["version"],
+        "prediction": prediction,
+        "base_value": float(np.asarray(explainer.expected_value).item()),
+        "units": UNITS["traffic_volume"],
+        "contributions": contributions,
+    }
+
+
+@lru_cache(maxsize=4)
+def global_importance(horizon):
+    """Return top global feature importances via impurity or mean |TreeSHAP| fallback."""
+    bundle = artifact(horizon, "traffic_volume")
+    model = bundle["model"]
+    if model is None:
+        return {"available": False, "method": "none", "items": []}
+    names = [str(name) for name in bundle["preprocessor"].get_feature_names_out()]
+    if hasattr(model, "feature_importances_"):
+        scores = np.asarray(model.feature_importances_, dtype=float)
+        method = "Impurity importance"
+    elif bundle["champion"] not in ("linear", "numpy_gradient_descent"):
+        import shap
+
+        table = feature_table(horizon)
+        test_start = pd.Timestamp(bundle["boundaries"]["test_start"])
+        sample = table.loc[
+            table.issue_time.ge(test_start) & table.target_traffic_volume.notna(),
+            bundle["features"],
+        ].tail(96)
+        x = bundle["preprocessor"].transform(sample)
+        with threadpool_limits(limits=1):
+            values = np.asarray(shap.TreeExplainer(model).shap_values(x))
+        scores = np.mean(np.abs(values), axis=0)
+        method = "Mean |TreeSHAP| on held-out sample"
+    else:
+        return {"available": False, "method": bundle["champion"], "items": []}
+    items = sorted(
+        [
+            {"feature": name, "importance": float(score)}
+            for name, score in zip(names, scores, strict=True)
+        ],
+        key=lambda item: item["importance"],
+        reverse=True,
+    )
+    return {"available": True, "method": method, "items": items[:15]}
+
+
+def monitoring(road_id, horizon, as_of):
+    """Retrospective test errors only after the target observation becomes available."""
+    moment = pd.Timestamp(as_of)
+    if moment.tzinfo is not None:
+        raise ValueError("Use source-local timestamp")
+    predictions = pd.read_csv(ARTIFACTS / f"h{horizon}" / "test_predictions.csv")
+    predictions["available_time"] = pd.to_datetime(predictions.target_time) + pd.Timedelta(
+        minutes=30
+    )
+    window_start = moment - pd.Timedelta(days=7)
+    selected = predictions.loc[
+        predictions.road_id.eq(road_id)
+        & predictions.target.eq("traffic_volume")
+        & predictions.available_time.le(moment)
+        & predictions.available_time.gt(window_start)
+    ]
+    result = {
+        "road_id": road_id,
+        "horizon_minutes": horizon,
+        "as_of": moment.isoformat(),
+        "window_start": window_start.isoformat(),
+        "sample_count": len(selected),
+        "mode": "retrospective held-out evaluation; no live drift monitor",
+    }
+    if len(selected) < 30:
+        return {**result, "status": "insufficient_data"}
+    error = selected.forecast - selected.observed
+    return {
+        **result,
+        "status": "available",
+        "mae": float(error.abs().mean()),
+        "rmse": float(np.sqrt((error**2).mean())),
+        "bias": float(error.mean()),
+        "units": UNITS["traffic_volume"],
+    }
