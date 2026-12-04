@@ -86,6 +86,15 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     result["corridor_mean_speed"] = result.groupby("issue_time")["avg_speed_lag_0"].transform(
         "mean"
     )
+    result["corridor_accident_rate"] = result.groupby("issue_time")[
+        "accident_count_lag_0"
+    ].transform("mean")
+    result["accident_count_mean_48"] = group["accident_count"].transform(
+        lambda values: values.rolling(48, min_periods=1).mean()
+    )
+    result["speed_anomaly_z"] = (
+        result["avg_speed_lag_0"] - result["avg_speed_mean_8"]
+    ) / result["avg_speed_std_8"].clip(lower=1.0)
     features += [
         "vc_ratio_std_4",
         "vc_diff_1",
@@ -95,6 +104,9 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
         "occupancy_diff_1",
         "corridor_mean_vc",
         "corridor_mean_speed",
+        "corridor_accident_rate",
+        "accident_count_mean_48",
+        "speed_anomaly_z",
     ]
     # Hourly accumulated weather is unavailable until the following clock hour.
     weather_columns = [
@@ -137,6 +149,8 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     result["holiday_peak"] = result.public_holiday * result.peak_period
     result["vc_x_peak"] = result["volume_capacity_ratio"] * result["peak_period"]
     result["rain_x_vc"] = result["rain_flag"] * result["volume_capacity_ratio"]
+    result["low_vis_x_peak"] = result["low_visibility"] * result["peak_period"]
+    result["rain_x_hcv"] = result["rain_flag"] * result["share_hcv"]
     result["capacity_headroom"] = data.road_capacity / 2 - data.traffic_volume
     features += [
         "rain_flag",
@@ -147,6 +161,8 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
         "holiday_peak",
         "vc_x_peak",
         "rain_x_vc",
+        "low_vis_x_peak",
+        "rain_x_hcv",
         "capacity_headroom",
     ]
     for period, values in (

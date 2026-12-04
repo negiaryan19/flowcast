@@ -78,7 +78,11 @@ def evaluate_row(row, bundle, weather=None):
             model.predict_proba(x)[0].tolist() if hasattr(model, "predict_proba") else None
         )
     if bundle["target"] == "accident_risk":
-        value = probability[list(model.classes_).index(1)] if probability else value
+        raw_prob = probability[list(model.classes_).index(1)] if probability else value
+        calibrator = bundle.get("probability_calibrator")
+        value = (
+            float(calibrator.predict_proba([raw_prob])[0]) if calibrator is not None else raw_prob
+        )
     elif (
         bundle["target"] == "congestion_level"
         and probability is not None

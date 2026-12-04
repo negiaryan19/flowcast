@@ -214,6 +214,60 @@ def test_validation_threshold_multiplier_optimization_and_serving():
     assert int(pred) == 2
 
 
+def test_calibrated_svm_platt_and_risk_threshold(northline_source):
+    from ml.northline import service
+    from ml.northline.train import (
+        CalibratedLinearSVC,
+        PlattRiskCalibrator,
+        candidates,
+        select_risk_threshold,
+    )
+
+    rng = np.random.default_rng(7)
+    x = rng.normal(size=(120, 4))
+    y = (x[:, 0] + 0.5 * x[:, 1] > 1.3).astype(int)
+    svm = CalibratedLinearSVC(C=0.05, class_weight="balanced", random_state=42).fit(x, y)
+    probs = svm.predict_proba(x)[:, 1]
+    assert np.all((probs >= 0) & (probs <= 1))
+    cal = PlattRiskCalibrator().fit(y, probs)
+    calibrated = cal.predict_proba(probs)
+    assert np.all((calibrated >= 0) & (calibrated <= 1))
+    thresh = select_risk_threshold(y, calibrated)
+    assert 0.01 <= thresh <= 0.99
+    assert "linear_svm_calibrated" in candidates(True, include_xgboost=False, risk=True)
+
+    data, _, _ = prepare(northline_source)
+    frame, features = build_features(data, 30)
+    assert {"accident_count_mean_48", "speed_anomaly_z", "corridor_accident_rate"} <= set(features)
+
+    class _DummyRisk:
+        classes_ = np.array([0, 1])
+
+        def predict(self, arr):
+            return np.zeros(len(arr), dtype=int)
+
+        def predict_proba(self, arr):
+            return np.array([[0.25, 0.75]] * len(arr))
+
+    class _IdTF:
+        def transform(self, arr):
+            return np.zeros((len(arr), 1))
+
+    served, _ = service.evaluate_row(
+        pd.DataFrame([{"x": 1.0}]),
+        {
+            "model": _DummyRisk(),
+            "preprocessor": _IdTF(),
+            "features": ["x"],
+            "champion": "dummy",
+            "target": "accident_risk",
+            "probability_calibrator": cal,
+        },
+    )
+    assert 0.0 <= served <= 1.0
+    assert served == pytest.approx(float(cal.predict_proba([0.75])[0]))
+
+
 def test_future_values_do_not_change_issue_features(northline_source):
     data, _, _ = prepare(northline_source)
     before, features = build_features(data, 60)

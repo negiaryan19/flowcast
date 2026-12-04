@@ -8,7 +8,8 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import (
     HistGradientBoostingClassifier,
@@ -24,6 +25,7 @@ from sklearn.metrics import (
     confusion_matrix,
     f1_score,
     mean_absolute_error,
+    precision_recall_curve,
     precision_score,
     r2_score,
     recall_score,
@@ -116,10 +118,98 @@ def metrics(y, prediction, classification=False, probabilities=None, risk=False)
         if risk and probabilities is not None:
             result["brier"] = float(brier_score_loss(y, probabilities))
             result["positive_rate"] = float(np.mean(y))
+            result["positive_precision"] = float(precision_score(y, prediction, zero_division=0))
+            result["positive_recall"] = float(recall_score(y, prediction, zero_division=0))
+            result["positive_f1"] = float(f1_score(y, prediction, zero_division=0))
             if len(np.unique(y)) == 2:
                 result["roc_auc"] = float(roc_auc_score(y, probabilities))
                 result["pr_auc"] = float(average_precision_score(y, probabilities))
     return result
+
+
+class CalibratedLinearSVC(ClassifierMixin, BaseEstimator):
+    """LinearSVC wrapped with internal sigmoid probability calibration."""
+
+    def __init__(self, C=0.01, class_weight="balanced", max_iter=2000, random_state=42):
+        self.C = C
+        self.class_weight = class_weight
+        self.max_iter = max_iter
+        self.random_state = random_state
+
+    def fit(self, x, y):
+        y_arr = np.asarray(y, dtype=int)
+        counts = np.bincount(y_arr, minlength=2)
+        base = LinearSVC(
+            C=self.C,
+            class_weight=self.class_weight,
+            dual=False,
+            max_iter=self.max_iter,
+            random_state=self.random_state,
+        )
+        self.classes_ = np.array([0, 1])
+        if counts.min() >= 2:
+            folds = min(3, int(counts.min()))
+            self.estimator_ = CalibratedClassifierCV(base, method="sigmoid", cv=folds)
+            self.estimator_.fit(x, y_arr)
+            self.calibrated_ = True
+        else:
+            base.fit(x, y_arr)
+            self.estimator_ = base
+            self.calibrated_ = False
+        return self
+
+    def predict_proba(self, x):
+        if self.calibrated_:
+            return self.estimator_.predict_proba(x)
+        margins = np.clip(self.estimator_.decision_function(x), -20.0, 20.0)
+        pos = 1.0 / (1.0 + np.exp(-margins))
+        return np.column_stack([1.0 - pos, pos])
+
+    def predict(self, x):
+        return (self.predict_proba(x)[:, 1] >= 0.5).astype(int)
+
+
+class PlattRiskCalibrator:
+    """1D logistic calibration on logit probabilities, fit strictly on calibration data."""
+
+    def __init__(self):
+        self.model = None
+        self.constant_prob = None
+
+    def _logits(self, probabilities):
+        clipped = np.clip(np.asarray(probabilities, dtype=float), 1e-6, 1.0 - 1e-6)
+        return np.log(clipped / (1.0 - clipped)).reshape(-1, 1)
+
+    def fit(self, y, probabilities):
+        y_arr = np.asarray(y, dtype=int)
+        if len(np.unique(y_arr)) < 2:
+            self.constant_prob = float(np.mean(y_arr))
+            self.model = None
+        else:
+            self.constant_prob = None
+            self.model = LogisticRegression(C=1.0, max_iter=200)
+            self.model.fit(self._logits(probabilities), y_arr)
+        return self
+
+    def predict_proba(self, probabilities):
+        probs = np.asarray(probabilities, dtype=float)
+        if self.model is None:
+            return probs if self.constant_prob is None else np.full_like(probs, self.constant_prob)
+        return self.model.predict_proba(self._logits(probs))[:, 1]
+
+
+def select_risk_threshold(y, probabilities):
+    """Select binary risk threshold maximizing positive-class F1 on validation only."""
+    y_arr = np.asarray(y, dtype=int)
+    probs = np.asarray(probabilities, dtype=float)
+    if len(np.unique(y_arr)) < 2:
+        return 0.5
+    precision, recall, thresholds = precision_recall_curve(y_arr, probs)
+    if len(thresholds) == 0:
+        return 0.5
+    f1 = 2 * precision[:-1] * recall[:-1] / np.maximum(precision[:-1] + recall[:-1], 1e-12)
+    best = int(np.argmax(f1))
+    return float(np.clip(thresholds[best], 0.01, 0.99))
 
 
 def apply_class_multipliers(probabilities, multipliers):
@@ -165,7 +255,7 @@ def fit_class_multipliers(y, probabilities):
     return [round(float(w), 4) for w in weights], baseline, best
 
 
-def candidates(classification, include_xgboost=True, congestion=False):
+def candidates(classification, include_xgboost=True, congestion=False, risk=False):
     if classification:
         models = {
             "logistic": LogisticRegression(max_iter=400),
@@ -180,7 +270,7 @@ def candidates(classification, include_xgboost=True, congestion=False):
             ),
             "linear_svm": LinearSVC(dual=False, max_iter=2000, random_state=42),
         }
-        if congestion:
+        if congestion or risk:
             models.update(
                 {
                     "logistic_balanced": LogisticRegression(
@@ -188,16 +278,25 @@ def candidates(classification, include_xgboost=True, congestion=False):
                     ),
                     "random_forest_balanced": RandomForestClassifier(
                         n_estimators=60,
-                        max_depth=14,
-                        min_samples_leaf=10,
+                        max_depth=5 if risk else 14,
+                        min_samples_leaf=50 if risk else 10,
                         class_weight="balanced_subsample",
                         n_jobs=2,
                         random_state=42,
                     ),
                     "gradient_boosting_balanced": HistGradientBoostingClassifier(
-                        max_iter=140, class_weight="balanced", random_state=42
+                        max_iter=80 if risk else 140,
+                        max_depth=3 if risk else None,
+                        min_samples_leaf=80 if risk else 20,
+                        l2_regularization=20.0 if risk else 0.0,
+                        class_weight="balanced",
+                        random_state=42,
                     ),
                 }
+            )
+        if risk:
+            models["linear_svm_calibrated"] = CalibratedLinearSVC(
+                C=0.01, class_weight="balanced", random_state=42
             )
     else:
         models = {
@@ -276,7 +375,7 @@ def train_horizon(observations, horizon, output):
         for name, model in {
             "persistence": None,
             "weekly_seasonal": None,
-            **candidates(classification, congestion=target == "congestion_level"),
+            **candidates(classification, congestion=target == "congestion_level", risk=risk),
         }.items():
             started = time.perf_counter()
             cv_report = []
@@ -322,6 +421,8 @@ def train_horizon(observations, horizon, output):
         model = fitted.get(champion)
         class_multipliers = None
         threshold_info = {}
+        probability_calibrator = None
+        risk_threshold = None
         if target == "congestion_level" and model is not None and hasattr(model, "predict_proba"):
             val_proba = model.predict_proba(x["validation"])
             class_multipliers, val_raw, val_tuned = fit_class_multipliers(
@@ -340,6 +441,28 @@ def train_horizon(observations, horizon, output):
                 "test_raw_macro_f1": raw_test["macro_f1"],
                 "test_tuned_macro_f1": tuned_test["macro_f1"],
             }
+        elif risk and model is not None and hasattr(model, "predict_proba"):
+            cal_raw = model.predict_proba(x["calibration"])[:, 1]
+            val_raw = model.predict_proba(x["validation"])[:, 1]
+            test_raw = model.predict_proba(x["test"])[:, 1]
+            probability_calibrator = PlattRiskCalibrator().fit(labels["calibration"], cal_raw)
+            val_cal = probability_calibrator.predict_proba(val_raw)
+            test_cal = probability_calibrator.predict_proba(test_raw)
+            risk_threshold = select_risk_threshold(labels["validation"], val_cal)
+            raw_test = benchmark[champion]["test"]
+            cal_pred = (test_cal >= risk_threshold).astype(int)
+            cal_test = metrics(
+                labels["test"], cal_pred, classification=True, probabilities=test_cal, risk=True
+            )
+            benchmark[champion]["test_uncalibrated"] = raw_test
+            benchmark[champion]["test"] = cal_test
+            threshold_info = {
+                "operating_threshold": risk_threshold,
+                "uncalibrated_brier": raw_test.get("brier"),
+                "calibrated_brier": cal_test.get("brier"),
+                "roc_auc": cal_test.get("roc_auc"),
+                "pr_auc": cal_test.get("pr_auc"),
+            }
 
         def predict(
             partition,
@@ -350,12 +473,20 @@ def train_horizon(observations, horizon, output):
             seasonal=seasonal,
             selected=selected,
             class_multipliers=class_multipliers,
+            probability_calibrator=probability_calibrator,
+            risk=risk,
+            risk_threshold=risk_threshold,
         ):
             if model is not None:
                 if class_multipliers is not None and hasattr(model, "predict_proba"):
                     return apply_class_multipliers(
                         model.predict_proba(x[partition]), class_multipliers
                     )
+                if risk and probability_calibrator is not None and hasattr(model, "predict_proba"):
+                    cal = probability_calibrator.predict_proba(
+                        model.predict_proba(x[partition])[:, 1]
+                    )
+                    return (cal >= (risk_threshold or 0.5)).astype(int)
                 return model.predict(x[partition])
             return (
                 (persistence if champion == "persistence" else seasonal)
@@ -378,10 +509,22 @@ def train_horizon(observations, horizon, output):
                 }
         subgroup = {}
         test = frame.loc[selected["test"]]
+        test_probabilities = None
+        if risk and model is not None and hasattr(model, "predict_proba"):
+            raw_p = model.predict_proba(x["test"])[:, 1]
+            test_probabilities = (
+                probability_calibrator.predict_proba(raw_p)
+                if probability_calibrator is not None
+                else raw_p
+            )
         for road in test.road_id.unique():
             mask = test.road_id.eq(road).to_numpy()
             subgroup[road] = metrics(
-                labels["test"][mask], predicted_test[mask], classification, risk=risk
+                labels["test"][mask],
+                predicted_test[mask],
+                classification,
+                probabilities=None if test_probabilities is None else test_probabilities[mask],
+                risk=risk,
             )
         report["targets"][target] = {
             "champion": champion,
@@ -401,6 +544,8 @@ def train_horizon(observations, horizon, output):
             "version": report["version"],
             "interval_radii": radii,
             "class_multipliers": class_multipliers,
+            "probability_calibrator": probability_calibrator,
+            "risk_threshold": risk_threshold,
             "boundaries": boundaries,
             "classification": classification,
         }
