@@ -123,3 +123,204 @@ test("Northline keeps selection context and handles unavailable models", async (
     0,
   );
 });
+
+test("Northline analytics, confidence, weather and exports stay in replay context", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/northline/summary", (route) =>
+    route.fulfill({
+      json: {
+        segments: [
+          { road_id: "NL-001", road_name: "First road" },
+          { road_id: "NL-002", road_name: "Second road" },
+        ],
+        quality: { missing_windows: 12, duplicates_removed: 3 },
+      },
+    }),
+  );
+  await page.route("**/api/v1/northline/history?**", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/v1/northline/forecast?**", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const horizon = Number(query.get("horizon"));
+    return route.fulfill({
+      json: {
+        identity: {
+          road_id: query.get("road_id"),
+          horizon_minutes: horizon,
+          issue_time: "2025-05-20T08:00:00",
+          target_time: "2025-05-20T08:30:00",
+        },
+        targets: {
+          traffic_volume: {
+            forecast: 120,
+            observed: 118,
+            units: "vehicles/30 minutes",
+            model: "random_forest",
+            model_version: `northline-1-h${horizon}`,
+            prediction_intervals: { "0.9": [90, 150] },
+          },
+        },
+      },
+    });
+  });
+  await page.route("**/api/v1/northline/heatmap?**", (route) =>
+    route.fulfill({
+      json: {
+        start: "2025-05-20T00:00:00",
+        end: "2025-05-20T23:59:59",
+        rows: [
+          {
+            road_id: "NL-001",
+            timestamp: "2025-05-20T08:00:00",
+            congestion_level: "Moderate",
+            observed_window: true,
+            traffic_volume: 118,
+            avg_speed: 42,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/v1/northline/comparison?**", (route) =>
+    route.fulfill({
+      json: {
+        rows: [
+          {
+            road_id: "NL-001",
+            road_name: "First road",
+            mean_volume: 118,
+            mean_speed: 42,
+            mean_travel_minutes: 3.2,
+            incident_windows: 1,
+            recorded_windows: 48,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/v1/northline/evaluation?**", (route) =>
+    route.fulfill({
+      json: {
+        horizon_minutes: 30,
+        version: "northline-1-h30",
+        targets: {
+          traffic_volume: {
+            champion: "random_forest",
+            candidates: {
+              random_forest: {
+                test: {
+                  sample_count: 15476,
+                  mae: 43.1,
+                  rmse: 59.2,
+                  wape: 9.3,
+                },
+              },
+            },
+            intervals: {
+              "0.9": {
+                coverage: 0.892,
+                mean_width: 185.2,
+                calibration_count: 15386,
+              },
+            },
+          },
+        },
+      },
+    }),
+  );
+  await page.route("**/api/v1/northline/sequences?**", (route) =>
+    route.fulfill({
+      json: {
+        classical_champion: "random_forest",
+        classical_test_rmse: 59.2,
+        rows: [
+          {
+            model: "lstm",
+            length: 24,
+            validation_rmse: 61,
+            test_rmse: 65.5,
+            test_mae: 46.7,
+            test_samples: 15476,
+            beats_classical: false,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/v1/northline/weather-analysis?**", (route) =>
+    route.fulfill({
+      json: {
+        interpretation:
+          "descriptive association from recorded historical windows; not causal",
+        rows: [
+          {
+            weather_condition: "rain",
+            mean_volume: 110,
+            mean_speed: 38,
+            mean_travel_minutes: 3.8,
+            mean_rainfall: 4.2,
+            recorded_windows: 30,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/v1/northline/export.csv?**", (route) =>
+    route.fulfill({
+      body: "road_id,traffic_volume\nNL-001,118\n",
+      headers: {
+        "content-type": "text/csv",
+        "content-disposition":
+          'attachment; filename="northline-observations.csv"',
+      },
+    }),
+  );
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Explore demo workspace" }).click();
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name: "Northline corridor", exact: true })
+    .click();
+  const panel = page.getByRole("region", { name: "Northline corridor" });
+  await panel.getByRole("tab", { name: "Congestion heatmap" }).click();
+  await expect(panel.getByText("Recorded congestion heatmap")).toBeVisible();
+  await panel.getByRole("tab", { name: "Road comparison" }).click();
+  await expect(panel.getByText("Recorded road comparison")).toBeVisible();
+  await panel.getByRole("tab", { name: "Model performance" }).click();
+  await expect(panel.getByText("Champion model scoreboard")).toBeVisible();
+  await expect(panel.getByText("Not promoted")).toBeVisible();
+  await panel.getByRole("tab", { name: "Prediction confidence" }).click();
+  await expect(
+    panel.getByText("Held-out prediction interval calibration"),
+  ).toBeVisible();
+  await expect(panel.getByText("89.2%", { exact: true })).toBeVisible();
+  await panel.getByRole("tab", { name: "Weather patterns" }).click();
+  await expect(panel.getByText("Weather and recorded traffic")).toBeVisible();
+  await expect(panel.getByText(/not causal/)).toBeVisible();
+
+  await panel.getByText("Data range and evidence exports").click();
+  await expect(page.getByLabel("Northline range start")).toHaveValue(
+    "2025-05-20",
+  );
+  const csvDownload = page.waitForEvent("download");
+  await panel
+    .getByRole("button", { name: "Export selected observations (CSV)" })
+    .click();
+  expect((await csvDownload).suggestedFilename()).toBe(
+    "northline-observations.csv",
+  );
+  const jsonDownload = page.waitForEvent("download");
+  await panel
+    .getByRole("button", { name: "Export selected forecast (JSON)" })
+    .click();
+  expect((await jsonDownload).suggestedFilename()).toBe(
+    "northline-selected-forecast.json",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+});

@@ -242,6 +242,7 @@ export function Northline() {
           <NorthlineModelView view={analyticsView} horizon={horizon} />
         ) : (
           <NorthlineNetworkView
+            key={`${analyticsView}-${rangeStart}-${rangeEnd}`}
             view={analyticsView}
             start={rangeStart}
             end={rangeEnd}
