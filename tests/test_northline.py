@@ -700,6 +700,7 @@ def test_read_only_analytics_and_formula_safe_export(monkeypatch):
     monkeypatch.setattr(service, "observations", lambda: data)
     heatmap = service.heatmap("2025-05-20 08:00", "2025-05-20 08:30")
     assert len(heatmap["rows"]) == 3
+    assert isinstance(heatmap["rows"][0]["timestamp"], str)
     assert heatmap["class_order"] == ["Free-flow", "Moderate", "Heavy", "Severe"]
     comparison = service.comparison("2025-05-20", "2025-05-20 23:59")
     assert len(comparison["rows"]) == 2

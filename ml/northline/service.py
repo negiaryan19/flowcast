@@ -247,7 +247,7 @@ def heatmap(start=None, end=None):
         "start": lower.isoformat(),
         "end": upper.isoformat(),
         "class_order": list(CLASSES),
-        "rows": json.loads(data[columns].to_json(orient="records")),
+        "rows": json.loads(data[columns].to_json(orient="records", date_format="iso")),
     }
 
 

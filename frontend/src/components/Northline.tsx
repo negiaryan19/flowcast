@@ -30,6 +30,32 @@ type History = {
   traffic_volume: number | null;
   avg_speed: number | null;
 };
+type AnalyticsView = "forecast" | "heatmap" | "comparison";
+type HeatmapResponse = {
+  start: string;
+  end: string;
+  rows: {
+    road_id: string;
+    timestamp: string;
+    congestion_level: string | null;
+    observed_window: boolean;
+    traffic_volume: number | null;
+    avg_speed: number | null;
+  }[];
+};
+type ComparisonResponse = {
+  start: string;
+  end: string;
+  rows: {
+    road_id: string;
+    road_name: string;
+    mean_volume: number;
+    mean_speed: number;
+    mean_travel_minutes: number;
+    incident_windows: number;
+    recorded_windows: number;
+  }[];
+};
 
 export function Northline() {
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -40,6 +66,7 @@ export function Northline() {
   const [history, setHistory] = useState<History[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [analyticsView, setAnalyticsView] = useState<AnalyticsView>("forecast");
   useEffect(() => {
     const controller = new AbortController();
     request<Summary>("/api/v1/northline/summary", { signal: controller.signal })
@@ -133,91 +160,252 @@ export function Northline() {
         </label>
         <button onClick={() => setIssue("")}>Latest recorded context</button>
       </div>
-      {loading && <p role="status">Loading selected Northline forecast…</p>}
-      {error && <p role="alert">{error}</p>}
-      {forecast && (
-        <>
-          <p>
-            Issued: {forecast.identity.issue_time} · Target window starts:{" "}
-            {forecast.identity.target_time}
-          </p>
-          <div style={{ overflowX: "auto" }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Target</th>
-                  <th>Forecast</th>
-                  <th>Recorded target</th>
-                  <th>90% prediction interval</th>
-                  <th>Model</th>
-                </tr>
-              </thead>
-              <tbody>
-                {Object.entries(forecast.targets).map(([name, target]) => (
-                  <tr key={name}>
-                    <th>{name.replaceAll("_", " ")}</th>
-                    <td>
-                      {typeof target.forecast === "number"
-                        ? target.forecast.toFixed(3)
-                        : (target.forecast ?? "Unavailable")}{" "}
-                      {target.units}
-                    </td>
-                    <td>{target.observed ?? "Not recorded"}</td>
-                    <td>
-                      {target.prediction_intervals["0.9"]
-                        ?.map((value) => value.toFixed(1))
-                        .join(" – ") ??
-                        (target.class_probabilities
-                          ? `Largest class probability: ${(100 * Math.max(...target.class_probabilities)).toFixed(1)}% (uncalibrated)`
-                          : "Not a regression interval")}
-                    </td>
-                    <td>
-                      {target.model} · {target.model_version}
-                    </td>
+      <div
+        className="northline-tabs"
+        role="tablist"
+        aria-label="Northline views"
+      >
+        {(
+          [
+            ["forecast", "Forecast replay"],
+            ["heatmap", "Congestion heatmap"],
+            ["comparison", "Road comparison"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={analyticsView === value}
+            className={analyticsView === value ? "active" : ""}
+            onClick={() => setAnalyticsView(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {analyticsView !== "forecast" && forecast && (
+        <NorthlineNetworkView
+          view={analyticsView}
+          issueTime={forecast.identity.issue_time}
+        />
+      )}
+      <div hidden={analyticsView !== "forecast"}>
+        {loading && <p role="status">Loading selected Northline forecast…</p>}
+        {error && <p role="alert">{error}</p>}
+        {forecast && (
+          <>
+            <p>
+              Issued: {forecast.identity.issue_time} · Target window starts:{" "}
+              {forecast.identity.target_time}
+            </p>
+            <div style={{ overflowX: "auto" }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Target</th>
+                    <th>Forecast</th>
+                    <th>Recorded target</th>
+                    <th>90% prediction interval</th>
+                    <th>Model</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {Object.entries(forecast.targets).map(([name, target]) => (
+                    <tr key={name}>
+                      <th>{name.replaceAll("_", " ")}</th>
+                      <td>
+                        {typeof target.forecast === "number"
+                          ? target.forecast.toFixed(3)
+                          : (target.forecast ?? "Unavailable")}{" "}
+                        {target.units}
+                      </td>
+                      <td>{target.observed ?? "Not recorded"}</td>
+                      <td>
+                        {target.prediction_intervals["0.9"]
+                          ?.map((value) => value.toFixed(1))
+                          .join(" – ") ??
+                          (target.class_probabilities
+                            ? `Largest class probability: ${(100 * Math.max(...target.class_probabilities)).toFixed(1)}% (uncalibrated)`
+                            : "Not a regression interval")}
+                      </td>
+                      <td>
+                        {target.model} · {target.model_version}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p>
+              Recorded target values are retrospective comparison data, not
+              inputs available at forecast issue time. Accident risk is an
+              estimated probability; recorded accidents are binary outcomes.
+            </p>
+            <NorthlineDetails
+              key={`${forecast.identity.road_id}-${forecast.identity.horizon_minutes}-${forecast.identity.issue_time}`}
+              forecast={forecast}
+            />
+          </>
+        )}
+        {summary && (
           <p>
-            Recorded target values are retrospective comparison data, not inputs
-            available at forecast issue time. Accident risk is an estimated
-            probability; recorded accidents are binary outcomes.
+            Quality audit: {summary.quality.missing_windows.toLocaleString()}{" "}
+            missing windows;{" "}
+            {summary.quality.duplicates_removed.toLocaleString()} duplicates
+            removed. Unknown observations are not fabricated.
           </p>
-          <NorthlineDetails
-            key={`${forecast.identity.road_id}-${forecast.identity.horizon_minutes}-${forecast.identity.issue_time}`}
-            forecast={forecast}
-          />
-        </>
-      )}
-      {summary && (
-        <p>
-          Quality audit: {summary.quality.missing_windows.toLocaleString()}{" "}
-          missing windows; {summary.quality.duplicates_removed.toLocaleString()}{" "}
-          duplicates removed. Unknown observations are not fabricated.
-        </p>
-      )}
-      <details>
-        <summary>Recent recorded observations (latest 48 windows)</summary>
+        )}
+        <details>
+          <summary>Recent recorded observations (latest 48 windows)</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>Window start</th>
+                <th>Vehicles / 30 min</th>
+                <th>Speed km/h</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((row) => (
+                <tr key={row.timestamp}>
+                  <td>{row.timestamp}</td>
+                  <td>{row.traffic_volume ?? "Missing"}</td>
+                  <td>{row.avg_speed ?? "Missing"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      </div>
+    </section>
+  );
+}
+
+function dayRange(issueTime: string) {
+  const day = issueTime.slice(0, 10);
+  return { start: `${day}T00:00:00`, end: `${day}T23:59:59` };
+}
+
+function NorthlineNetworkView({
+  view,
+  issueTime,
+}: {
+  view: Exclude<AnalyticsView, "forecast">;
+  issueTime: string;
+}) {
+  const [result, setResult] = useState<
+    HeatmapResponse | ComparisonResponse | null
+  >(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    const range = dayRange(issueTime);
+    const query = new URLSearchParams(range);
+    setLoading(true);
+    setError("");
+    setResult(null);
+    request<HeatmapResponse | ComparisonResponse>(
+      `/api/v1/northline/${view}?${query}`,
+      { signal: controller.signal },
+    )
+      .then((value) => {
+        if (!controller.signal.aborted) setResult(value);
+      })
+      .catch((reason: Error) => {
+        if (!controller.signal.aborted) setError(reason.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [issueTime, view]);
+  if (loading) return <p role="status">Loading {view.replace("-", " ")}…</p>;
+  if (error) return <p role="alert">{error}</p>;
+  if (!result) return null;
+  if (view === "comparison") {
+    const rows = (result as ComparisonResponse).rows;
+    return (
+      <section aria-labelledby="northline-comparison-title">
+        <h3 id="northline-comparison-title">Recorded road comparison</h3>
+        <p>Descriptive measurements for the selected replay day.</p>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Road</th>
+                <th>Mean vehicles / 30 min</th>
+                <th>Mean speed km/h</th>
+                <th>Mean travel min</th>
+                <th>Incident windows</th>
+                <th>Recorded windows</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.road_id}>
+                  <th>{row.road_name}</th>
+                  <td>{row.mean_volume.toFixed(1)}</td>
+                  <td>{row.mean_speed.toFixed(1)}</td>
+                  <td>{row.mean_travel_minutes.toFixed(2)}</td>
+                  <td>{row.incident_windows}</td>
+                  <td>{row.recorded_windows}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    );
+  }
+  const rows = (result as HeatmapResponse).rows;
+  const timestamps = [...new Set(rows.map((row) => row.timestamp))];
+  const roads = [...new Set(rows.map((row) => row.road_id))];
+  const cells = new Map(
+    rows.map((row) => [`${row.road_id}|${row.timestamp}`, row]),
+  );
+  return (
+    <section aria-labelledby="northline-heatmap-title">
+      <h3 id="northline-heatmap-title">Recorded congestion heatmap</h3>
+      <p>
+        Each cell is a historical 30-minute observation. Empty cells were not
+        recorded.
+      </p>
+      <div className="table-scroll northline-heatmap">
         <table>
           <thead>
             <tr>
-              <th>Window start</th>
-              <th>Vehicles / 30 min</th>
-              <th>Speed km/h</th>
+              <th>Road</th>
+              {timestamps.map((timestamp) => (
+                <th key={timestamp}>{timestamp.slice(11, 16)}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {history.map((row) => (
-              <tr key={row.timestamp}>
-                <td>{row.timestamp}</td>
-                <td>{row.traffic_volume ?? "Missing"}</td>
-                <td>{row.avg_speed ?? "Missing"}</td>
+            {roads.map((roadId) => (
+              <tr key={roadId}>
+                <th>{roadId}</th>
+                {timestamps.map((timestamp) => {
+                  const cell = cells.get(`${roadId}|${timestamp}`);
+                  const level = cell?.observed_window
+                    ? (cell.congestion_level ?? "Missing")
+                    : "Missing";
+                  return (
+                    <td
+                      key={timestamp}
+                      className={`congestion-${level.toLowerCase().replaceAll(" ", "-")}`}
+                      title={`${roadId} ${timestamp}: ${level}; ${cell?.traffic_volume ?? "missing"} vehicles`}
+                    >
+                      <span className="sr-only">{level}</span>
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
         </table>
-      </details>
+      </div>
     </section>
   );
 }
