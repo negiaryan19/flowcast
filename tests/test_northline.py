@@ -685,18 +685,27 @@ def test_generate_multi_horizon_error_analysis(tmp_path):
 def test_read_only_analytics_and_formula_safe_export(monkeypatch):
     from ml.northline import service
 
-    data = pd.DataFrame({
-        "road_id": ["NL-001", "NL-002", "NL-001"],
-        "road_name": ["=unsafe", "Second", "=unsafe"],
-        "timestamp": ["2025-05-20 08:00", "2025-05-20 08:00", "2025-05-20 08:30"],
-        "traffic_volume": [100, 200, 120], "avg_speed": [50, 40, 48],
-        "occupancy": [10, 20, 12], "congestion_level": ["Free-flow", "Moderate", "Free-flow"],
-        "travel_time": [2, 3, 2.1], "accident_count": [0, 1, 0],
-        "weather_condition": ["rain", "rain", "clear"], "temperature": [20, 20, 21],
-        "rainfall": [1, 1, 0], "visibility": [900, 900, 2000],
-        "public_holiday": [0, 0, 0], "event_flag": [0, 0, 0],
-        "roadwork_flag": [0, 1, 0], "observed_window": [True, True, True],
-    })
+    data = pd.DataFrame(
+        {
+            "road_id": ["NL-001", "NL-002", "NL-001"],
+            "road_name": ["=unsafe", "Second", "=unsafe"],
+            "timestamp": ["2025-05-20 08:00", "2025-05-20 08:00", "2025-05-20 08:30"],
+            "traffic_volume": [100, 200, 120],
+            "avg_speed": [50, 40, 48],
+            "occupancy": [10, 20, 12],
+            "congestion_level": ["Free-flow", "Moderate", "Free-flow"],
+            "travel_time": [2, 3, 2.1],
+            "accident_count": [0, 1, 0],
+            "weather_condition": ["rain", "rain", "clear"],
+            "temperature": [20, 20, 21],
+            "rainfall": [1, 1, 0],
+            "visibility": [900, 900, 2000],
+            "public_holiday": [0, 0, 0],
+            "event_flag": [0, 0, 0],
+            "roadwork_flag": [0, 1, 0],
+            "observed_window": [True, True, True],
+        }
+    )
     monkeypatch.setattr(service, "observations", lambda: data)
     heatmap = service.heatmap("2025-05-20 08:00", "2025-05-20 08:30")
     assert len(heatmap["rows"]) == 3
@@ -729,9 +738,41 @@ def test_northline_analytics_api_contracts(monkeypatch):
     assert client.get("/api/v1/northline/heatmap?start=2025-05-01").status_code == 200
     assert client.get("/api/v1/northline/comparison").json() == {"rows": []}
     assert client.get("/api/v1/northline/weather-analysis").status_code == 200
-    assert client.get("/api/v1/northline/sequences?horizon=120").json()[
-        "horizon_minutes"] == 120
+    assert client.get("/api/v1/northline/sequences?horizon=120").json()["horizon_minutes"] == 120
     response = client.get("/api/v1/northline/export.csv?road_id=NL-001")
     assert response.headers["content-type"].startswith("text/csv")
     assert "attachment" in response.headers["content-disposition"]
     assert "'=formula" in response.text
+
+
+def test_reproduction_pipeline_orchestrates_isolated_training(monkeypatch, tmp_path):
+    from ml.northline import pipeline
+
+    processed = tmp_path / "processed"
+    source = tmp_path / "source"
+    source.mkdir()
+    frame = pd.DataFrame({"road_id": ["NL-001"], "timestamp": ["2025-01-01"]})
+    rejected = pd.DataFrame({"reason": ["invalid"]})
+    calls = []
+    generated = []
+    monkeypatch.setattr(pipeline, "DATA", processed)
+    monkeypatch.setattr(pipeline, "prepare", lambda path: (frame, {"rows": 1}, rejected))
+    monkeypatch.setattr(
+        pipeline.subprocess,
+        "run",
+        lambda command, check: calls.append((command, check)),
+    )
+    monkeypatch.setattr(pipeline, "generate", lambda: generated.append(True))
+    pipeline.run(source, epochs=4)
+    assert (processed / "observations.csv").is_file()
+    assert (processed / "rejected.csv").is_file()
+    assert json.loads((processed / "quality.json").read_text()) == {"rows": 1}
+    assert [call[0][2] for call in calls] == [
+        "ml.northline.train",
+        "ml.northline.sequence",
+    ]
+    assert calls[1][0][-2:] == ["--epochs", "4"]
+    assert all(check for _, check in calls)
+    assert generated == [True]
+    with pytest.raises(ValueError, match="at least 1"):
+        pipeline.run(source, epochs=0)

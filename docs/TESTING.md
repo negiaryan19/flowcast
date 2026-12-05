@@ -34,6 +34,20 @@ FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= OMP_NUM_THREADS=2 OPENBLAS_NUM_THREAD
 
 Training is already complete for this workspace; do not repeat it merely to launch the demo. A fresh checkout must install requirements, download the UCI source via `python -m ml.download_data`, and train because data/binaries are ignored. Other machines can use an activated Python environment and replace the absolute interpreter path.
 
+For the separate Northline assignment, one command prepares the three supplied
+CSVs, retrains all four horizons and sequence candidates, and regenerates the
+quality/evaluation evidence:
+
+```bash
+FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+python scripts/reproduce_northline.py --source /path/to/supplied-folder --epochs 10
+```
+
+This is a full rebuild and can take hours. Inputs are read-only; generated
+datasets and model artifacts stay under ignored `data/processed/northline/` and
+`artifacts/northline/`. Run it when the source or pipeline changes, not for a
+normal mentor demo.
+
 ## What the regression tests establish
 
 - `test_data.py`, `test_validation.py`: all five elapsed-hour targets, duplicates, gaps, lags, seasonal baseline, feature availability and purged label boundaries, including validation/calibration separation.
