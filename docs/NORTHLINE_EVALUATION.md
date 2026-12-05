@@ -107,15 +107,12 @@ points are in [NORTHLINE_ERROR_ANALYSIS.md](NORTHLINE_ERROR_ANALYSIS.md).
 - Model outputs may extrapolate outside physical ranges; raw regression predictions and
   intervals are reported without silently clipping evaluation results.
 - Source hashes, package versions and artifact checksums are in local manifest.json.
-- Serving surfaces: Streamlit (`dashboard/northline.py`, 12 views verified via `AppTest`) handles upload/validation, local retraining (`ml/northline/jobs.py`), prediction confidence, global importance, and CSV range exports; React (`frontend/src/components/Northline.tsx`) handles 25-segment replay, TreeSHAP explanations, weather scenarios, and monitoring; UCI V2 features remain unchanged.
+- Serving surfaces: Streamlit (`dashboard/northline.py`, 12 views verified via `AppTest`) handles upload/validation, local retraining (`ml/northline/jobs.py`), prediction confidence, global importance, and CSV range exports; React (`frontend/src/components/Northline.tsx`) handles 25-segment replay, congestion heatmap, road comparison, model/sequence scoreboard, interval calibration, descriptive weather analysis, formula-safe range exports, TreeSHAP explanations, weather scenarios, and monitoring; UCI V2 features remain unchanged.
 - Honest PRD acceptance summary: volume MAPE (`9.31%–10.15%` vs `<= 12%`), congestion macro-F1 (`0.755–0.766` vs `>= 0.80`), accident-risk ROC-AUC (`0.551–0.600` vs `>= 0.75`), and sequence RMSE (`61.29–70.55` vs classical `59.23–61.41`). Cross-account saved Northline scenarios remain outside React.
 
 ## Reproduction
 
 ```bash
-python -m ml.northline.data --source /path/to/supplied-folder
-python -m ml.northline.train
-python -m ml.northline.sequence
-python -m ml.northline.report
+python scripts/reproduce_northline.py --source /path/to/supplied-folder --epochs 10
 streamlit run dashboard/northline.py
 ```

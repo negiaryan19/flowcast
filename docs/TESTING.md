@@ -21,9 +21,20 @@ npm run build
 npm run test:e2e
 ```
 
-The backend suite exercises **150** UCI unit/API tests, **14** Northline unit/API checks (`+1` opt-in `FLOWCAST_VERIFY_NORTHLINE=true` integration check across all 4 horizons), **5** opt-in UCI real-artifact checks (`FLOWCAST_VERIFY_ARTIFACTS=true`), and **3** PostgreSQL 17 integration tests (`FLOWCAST_TEST_DATABASE_URL`, skipped when unset) — **173** total backend tests when all local artifacts and Postgres are enabled (`170 passed, 3 skipped` without Postgres). Switching dev test dependency `httpx` to `httpx2==2.17.1` resolves Starlette's `StarletteDeprecationWarning` for `TestClient`, leaving one upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` that is neither hidden nor fatal.
+The complete local backend run on 6 December 2026 collected **187 tests** and passed **184**, with only the **3** disposable-PostgreSQL integration tests skipped because no local PostgreSQL URL was supplied. This includes **28** Northline unit/API/artifact checks, one 12-view Streamlit `AppTest`, and **5** UCI real-artifact checks. The remaining upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` is neither hidden nor fatal.
 
-Playwright passes **21** browser tests (`19` core UCI/readiness + `2` `northline.spec.ts` checks when `FLOWCAST_VERIFY_NORTHLINE=true`), alongside `node --test tests/config.test.mjs`, Streamlit 12-view `AppTest` verification on `dashboard/northline.py`, Ruff linting, Prettier, TypeScript, production Vite build (with expected lazy `MapLibre` chunk size advisory), and a clean-context Docker build/smoke test (`PORT=10000`).
+Playwright passes **22** browser workflows: **19** core UCI/readiness checks and **3** Northline checks (including a real-artifact replay/SHAP/scenario run). These run alongside the Vite configuration test, Ruff, Prettier, TypeScript and the production Vite build. The lazy MapLibre spatial chunk is about **1.07 MB minified / 298 KB gzip** and still triggers Vite's advisory; it does not block initial non-map views.
+
+`npm audit --audit-level=high` reported **0 vulnerabilities**. Five warm local
+FastAPI `TestClient` samples measured median response times of **10.1 ms** for
+Northline summary, **17.5 ms** for a real h30 forecast, **26.3 ms** for road
+comparison, and **28.6 ms** for weather analysis. These are local process
+measurements, not network or production service-level guarantees.
+
+The Dockerfile and `.dockerignore` were reviewed for the self-trained UCI image,
+non-root user, health check and secret/data exclusions. `docker build` could not
+run on 6 December because Docker Desktop was stopped, so clean container runtime
+verification remains a manual follow-up.
 
 ## Reproduce training when source or pipeline changes
 
@@ -62,7 +73,7 @@ normal mentor demo.
 
 `npm run test:e2e` starts isolated servers on **127.0.0.1:8765** (API) and **127.0.0.1:4175** (production Vite preview). It builds the frontend, uses a unique temporary SQLite file, disables dotenv/Gemini, and refuses to reuse an existing server. User development servers on 8000/5173 are untouched. `FLOWCAST_TEST_PYTHON` may override the interpreter; system Chrome is used on this Mac, otherwise Playwright Chromium.
 
-Nineteen browser tests cover forecast context identity, race/stale-response guards, unsupported SHAP fallback, Copilot tool grounding with mocked provider transport, scenario CRUD, alerts, mobile responsiveness (`390x844`), and workspace interactions across views.
+The browser suite covers forecast context identity, race/stale-response guards, unsupported SHAP fallback, Copilot tool grounding with mocked provider transport, scenario CRUD, alerts, mobile responsiveness (`390x844`), Northline analytics/exports and workspace interactions across views.
 
 These tests are functional checks, not pixel comparison, accessibility certification, browser-matrix testing or network-tile availability guarantees.
 

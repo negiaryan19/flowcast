@@ -81,6 +81,11 @@ Implemented in `api/northline.py` and `ml/northline/service.py`. Read-only route
 - `GET /api/v1/northline/forecast?road_id=NL-001&horizon=30&issue_time=...`: forecast, intervals, actual (when retained), and target identity (`target_time = issue_time + horizon`).
 - `GET /api/v1/northline/history?road_id=NL-001&limit=96`: 1–1000 historical half-hour rows for the selected segment.
 - `GET /api/v1/northline/evaluation?horizon=30`: candidate metrics, validation/test splits, baseline comparisons, interval calibration/coverage, sequence benchmark, and per-segment breakdown.
+- `GET /api/v1/northline/heatmap?start=...&end=...`: recorded congestion windows for a bounded range (maximum 7 days).
+- `GET /api/v1/northline/comparison?start=...&end=...`: per-road recorded volume, speed, travel-time and incident-window summary (maximum 31 days).
+- `GET /api/v1/northline/weather-analysis?start=...&end=...`: descriptive historical weather/traffic associations; no causal claim.
+- `GET /api/v1/northline/sequences?horizon=30`: recurrent candidate metrics against the classical volume champion on the matching test cohort.
+- `GET /api/v1/northline/export.csv?road_id=NL-001&start=...&end=...`: formula-safe recorded observations for selected roads/range (maximum 31 days).
 - `GET /api/v1/northline/explanation?road_id=NL-001&horizon=30&issue_time=...`: TreeSHAP feature contributions on the selected volume model and global feature importance.
 - `GET /api/v1/northline/monitoring?road_id=NL-001&horizon=30&as_of=...`: strictly chronological as-of replay window metrics using only targets available by `as_of`.
 - `GET /api/v1/northline/scenario?road_id=NL-001&horizon=30&issue_time=...&temperature=25&rainfall=5&visibility=1000`: bounded counterfactual weather override (`temperature` -60..60 °C, `rainfall` 0..300 mm, `visibility` 0..100000 m) holding non-weather features fixed.
