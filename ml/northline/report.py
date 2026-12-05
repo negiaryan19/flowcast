@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -24,8 +25,10 @@ def generate_data_quality_report(
     target_path = output_path or (ROOT / "docs/NORTHLINE_DATA_QUALITY.md")
     quality = json.loads((source_dir / "quality.json").read_text())
     rejected_path = source_dir / "rejected.csv"
-    rejected = pd.read_csv(rejected_path) if rejected_path.exists() else pd.DataFrame(
-        columns=["source_file", "source_row", "reason"]
+    rejected = (
+        pd.read_csv(rejected_path)
+        if rejected_path.exists()
+        else pd.DataFrame(columns=["source_file", "source_row", "reason"])
     )
     missing_before = quality.get("missing_before", {})
     missing_after = quality.get("missing_after", {})
@@ -167,8 +170,105 @@ def generate_data_quality_report(
     return target_path
 
 
+def generate_error_analysis(
+    artifact_dir: Path | None = None,
+    observations_path: Path | None = None,
+    output_path: Path | None = None,
+) -> Path:
+    """Write all-horizon subgroup/calibration analysis and residual figures."""
+    source = artifact_dir or ARTIFACTS
+    observations_file = observations_path or (DATA / "observations.csv")
+    target = output_path or (ROOT / "docs/NORTHLINE_ERROR_ANALYSIS.md")
+    observations = pd.read_csv(
+        observations_file, usecols=["road_id", "timestamp", "weather_condition"]
+    )
+    observations["target_time"] = pd.to_datetime(observations.pop("timestamp"))
+    lines = [
+        "# Northline Multi-Horizon Error and Calibration Analysis",
+        "",
+        "All results use the held-out test partition. Volume is vehicles per 30-minute window. "
+        "Subgroups are diagnostic slices of the same test predictions, not model-selection data.",
+        "",
+    ]
+    figures = source / "figures"
+    figures.mkdir(parents=True, exist_ok=True)
+    for horizon in HORIZONS_MINUTES:
+        report = json.loads((source / f"h{horizon}/evaluation.json").read_text())
+        predictions = pd.read_csv(source / f"h{horizon}/test_predictions.csv")
+        volume = predictions.loc[predictions.target.eq("traffic_volume")].copy()
+        volume["target_time"] = pd.to_datetime(volume.target_time)
+        volume["residual"] = volume.observed - volume.forecast
+        volume["absolute_error"] = volume.residual.abs()
+        volume = volume.merge(
+            observations, on=["road_id", "target_time"], how="left", validate="many_to_one"
+        )
+        peak = volume.target_time.dt.hour.isin([7, 8, 9, 17, 18, 19])
+        weekend = volume.target_time.dt.dayofweek.ge(5)
+        intervals = report["targets"]["traffic_volume"]["intervals"]
+        congestion = report["targets"]["congestion_level"]
+        congestion_score = congestion["candidates"][congestion["champion"]]["test"]
+        risk = report["targets"]["accident_risk"]
+        risk_score = risk["candidates"][risk["champion"]]["test"]
+        lines += [
+            f"## {horizon} minutes",
+            "",
+            f"- Volume residual bias `{volume.residual.mean():.2f}`, RMSE "
+            f"`{np.sqrt(np.mean(volume.residual**2)):.2f}`, p95 absolute error "
+            f"`{volume.absolute_error.quantile(0.95):.2f}`.",
+            f"- Peak MAE `{volume.loc[peak, 'absolute_error'].mean():.2f}`; off-peak MAE "
+            f"`{volume.loc[~peak, 'absolute_error'].mean():.2f}`.",
+            f"- Weekday MAE `{volume.loc[~weekend, 'absolute_error'].mean():.2f}`; weekend MAE "
+            f"`{volume.loc[weekend, 'absolute_error'].mean():.2f}`.",
+            "- Weather-condition MAE: "
+            + ", ".join(
+                f"{name} `{value:.2f}`"
+                for name, value in volume.groupby("weather_condition", dropna=False)
+                .absolute_error.mean()
+                .items()
+            ),
+            f"- Congestion champion `{congestion['champion']}` macro-F1 "
+            f"`{congestion_score['macro_f1']:.3f}`; confusion matrix order "
+            f"Free-flow/Moderate/Heavy/Severe: `{congestion_score['confusion_matrix']}`.",
+            f"- Risk champion `{risk['champion']}` threshold "
+            f"`{risk['threshold_tuning']['operating_threshold']:.5f}`; positive "
+            "precision/recall/F1 "
+            f"`{risk_score.get('positive_precision', 0):.3f}`/"
+            f"`{risk_score.get('positive_recall', 0):.3f}`/"
+            f"`{risk_score.get('positive_f1', 0):.3f}`; ROC-AUC "
+            f"`{risk_score.get('roc_auc', float('nan')):.3f}` and PR-AUC "
+            f"`{risk_score.get('pr_auc', float('nan')):.3f}`.",
+            "",
+            "### Prediction interval calibration",
+            "",
+            "| Nominal interval | Empirical coverage | Mean width | Calibration samples |",
+            "|---:|---:|---:|---:|",
+        ]
+        for nominal, stats in intervals.items():
+            lines.append(
+                f"| {float(nominal):.0%} | {stats['coverage']:.2%} | "
+                f"{stats['mean_width']:.2f} | {stats['calibration_count']:,} |"
+            )
+        lines.append("")
+        figure, axes = plt.subplots(1, 2, figsize=(11, 4))
+        axes[0].hist(volume.residual, bins=50)
+        axes[0].axvline(0, color="black", linestyle="--")
+        axes[0].set(title=f"h{horizon} volume residuals", xlabel="Observed - forecast")
+        nominal = [float(level) for level in intervals]
+        empirical = [intervals[level]["coverage"] for level in intervals]
+        axes[1].plot(nominal, nominal, linestyle="--", label="ideal")
+        axes[1].plot(nominal, empirical, marker="o", label="measured")
+        axes[1].set(title="Prediction interval calibration", xlabel="Nominal", ylabel="Empirical")
+        axes[1].legend()
+        figure.tight_layout()
+        figure.savefig(figures / f"h{horizon}-residuals.png")
+        plt.close(figure)
+    target.write_text("\n".join(lines).rstrip() + "\n")
+    return target
+
+
 def generate():
     generate_data_quality_report()
+    generate_error_analysis()
     quality = json.loads((DATA / "quality.json").read_text())
     observations = pd.read_csv(DATA / "observations.csv")
     figures = ARTIFACTS / "figures"
@@ -325,9 +425,9 @@ def generate():
             vol["target_ts"] = pd.to_datetime(vol.target_time)
             vol["abs_err"] = (vol.observed - vol.forecast).abs()
             vol["residual"] = vol.observed - vol.forecast
-            obs_lookup = observations[
-                ["road_id", "timestamp", "weather_condition"]
-            ].rename(columns={"timestamp": "target_time"})
+            obs_lookup = observations[["road_id", "timestamp", "weather_condition"]].rename(
+                columns={"timestamp": "target_time"}
+            )
             vol = vol.merge(obs_lookup, on=["road_id", "target_time"], how="left")
             peak = vol.target_ts.dt.hour.isin([7, 8, 9, 17, 18, 19])
             weekend = vol.target_ts.dt.dayofweek.ge(5)
@@ -341,9 +441,7 @@ def generate():
                 f"weekend MAE: `{vol.loc[weekend, 'abs_err'].mean():.2f}`.",
             ]
             by_weather = vol.groupby("weather_condition", dropna=False)["abs_err"].mean()
-            weather_summary = ", ".join(
-                f"{cond}: {val:.2f}" for cond, val in by_weather.items()
-            )
+            weather_summary = ", ".join(f"{cond}: {val:.2f}" for cond, val in by_weather.items())
             error_lines.append(f"- Volume MAE by target weather: {weather_summary}.")
             cong = report["targets"]["congestion_level"]
             cm = cong["candidates"][cong["champion"]]["test"]["confusion_matrix"]

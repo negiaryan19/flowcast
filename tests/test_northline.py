@@ -611,3 +611,72 @@ def test_generate_data_quality_report(northline_source, tmp_path):
     assert "Before vs After Missing Values" in content
     assert "invalid traffic_volume" in content
     assert "Alignment Rules & Unresolved Limitations" in content
+
+
+def test_generate_multi_horizon_error_analysis(tmp_path):
+    from ml.northline import HORIZONS_MINUTES
+    from ml.northline.report import generate_error_analysis
+
+    artifacts = tmp_path / "artifacts"
+    observations = pd.DataFrame(
+        {"road_id": ["NL-001"], "timestamp": ["2025-05-20 08:00:00"], "weather_condition": ["rain"]}
+    )
+    observations_path = tmp_path / "observations.csv"
+    observations.to_csv(observations_path, index=False)
+    for horizon in HORIZONS_MINUTES:
+        directory = artifacts / f"h{horizon}"
+        directory.mkdir(parents=True)
+        pd.DataFrame(
+            {
+                "road_id": ["NL-001", "NL-001"],
+                "issue_time": ["2025-05-20 07:00:00", "2025-05-20 07:00:00"],
+                "target_time": ["2025-05-20 08:00:00", "2025-05-20 08:00:00"],
+                "target": ["traffic_volume", "accident_risk"],
+                "observed": [100, 1],
+                "forecast": [90, 0.2],
+            }
+        ).to_csv(directory / "test_predictions.csv", index=False)
+        report = {
+            "targets": {
+                "traffic_volume": {
+                    "intervals": {
+                        "0.8": {"coverage": 0.8, "mean_width": 20, "calibration_count": 40},
+                        "0.9": {"coverage": 0.88, "mean_width": 30, "calibration_count": 40},
+                        "0.95": {"coverage": 0.94, "mean_width": 40, "calibration_count": 40},
+                    }
+                },
+                "congestion_level": {
+                    "champion": "tree",
+                    "candidates": {
+                        "tree": {"test": {"macro_f1": 0.7, "confusion_matrix": [[1, 0], [0, 1]]}}
+                    },
+                },
+                "accident_risk": {
+                    "champion": "logistic",
+                    "threshold_tuning": {"operating_threshold": 0.1},
+                    "candidates": {
+                        "logistic": {
+                            "test": {
+                                "positive_precision": 0.2,
+                                "positive_recall": 0.3,
+                                "positive_f1": 0.24,
+                                "roc_auc": 0.6,
+                                "pr_auc": 0.1,
+                            }
+                        }
+                    },
+                },
+            }
+        }
+        (directory / "evaluation.json").write_text(json.dumps(report))
+    output = generate_error_analysis(
+        artifacts, observations_path, tmp_path / "NORTHLINE_ERROR_ANALYSIS.md"
+    )
+    content = output.read_text()
+    assert all(f"## {horizon} minutes" in content for horizon in HORIZONS_MINUTES)
+    assert "Prediction interval calibration" in content
+    assert "positive precision/recall/F1" in content
+    assert all(
+        (artifacts / "figures" / f"h{horizon}-residuals.png").is_file()
+        for horizon in HORIZONS_MINUTES
+    )
