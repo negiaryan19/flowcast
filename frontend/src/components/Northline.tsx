@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { request } from "../api";
+import { request, requestFile } from "../api";
 
 type Summary = {
   segments: { road_id: string; road_name: string }[];
@@ -31,7 +31,7 @@ type History = {
   avg_speed: number | null;
 };
 type AnalyticsView =
-  "forecast" | "heatmap" | "comparison" | "models" | "confidence";
+  "forecast" | "heatmap" | "comparison" | "models" | "confidence" | "weather";
 type HeatmapResponse = {
   start: string;
   end: string;
@@ -85,6 +85,19 @@ type SequenceResponse = {
     beats_classical: boolean;
   }[];
 };
+type WeatherResponse = {
+  start: string;
+  end: string;
+  interpretation: string;
+  rows: {
+    weather_condition: string;
+    mean_volume: number;
+    mean_speed: number;
+    mean_travel_minutes: number;
+    mean_rainfall: number;
+    recorded_windows: number;
+  }[];
+};
 
 export function Northline() {
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -96,6 +109,10 @@ export function Northline() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [analyticsView, setAnalyticsView] = useState<AnalyticsView>("forecast");
+  const [rangeStart, setRangeStart] = useState("");
+  const [rangeEnd, setRangeEnd] = useState("");
+  const [exportRoads, setExportRoads] = useState<string[]>(["NL-001"]);
+  const [exportError, setExportError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     request<Summary>("/api/v1/northline/summary", { signal: controller.signal })
@@ -131,6 +148,9 @@ export function Northline() {
         if (!controller.signal.aborted) {
           setForecast(value);
           setHistory(rows);
+          const day = value.identity.issue_time.slice(0, 10);
+          setRangeStart(day);
+          setRangeEnd(day);
         }
       })
       .catch((e) => {
@@ -201,6 +221,7 @@ export function Northline() {
             ["comparison", "Road comparison"],
             ["models", "Model performance"],
             ["confidence", "Prediction confidence"],
+            ["weather", "Weather patterns"],
           ] as const
         ).map(([value, label]) => (
           <button
@@ -222,9 +243,24 @@ export function Northline() {
         ) : (
           <NorthlineNetworkView
             view={analyticsView}
-            issueTime={forecast.identity.issue_time}
+            start={rangeStart}
+            end={rangeEnd}
           />
         ))}
+      {forecast && (
+        <NorthlineDataTools
+          summary={summary}
+          forecast={forecast}
+          start={rangeStart}
+          end={rangeEnd}
+          selectedRoads={exportRoads}
+          error={exportError}
+          onStart={setRangeStart}
+          onEnd={setRangeEnd}
+          onRoads={setExportRoads}
+          onError={setExportError}
+        />
+      )}
       <div hidden={analyticsView !== "forecast"}>
         {loading && <p role="status">Loading selected Northline forecast…</p>}
         {error && <p role="alert">{error}</p>}
@@ -317,32 +353,32 @@ export function Northline() {
   );
 }
 
-function dayRange(issueTime: string) {
-  const day = issueTime.slice(0, 10);
-  return { start: `${day}T00:00:00`, end: `${day}T23:59:59` };
-}
-
 function NorthlineNetworkView({
   view,
-  issueTime,
+  start,
+  end,
 }: {
-  view: "heatmap" | "comparison";
-  issueTime: string;
+  view: "heatmap" | "comparison" | "weather";
+  start: string;
+  end: string;
 }) {
   const [result, setResult] = useState<
-    HeatmapResponse | ComparisonResponse | null
+    HeatmapResponse | ComparisonResponse | WeatherResponse | null
   >(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
-    const range = dayRange(issueTime);
-    const query = new URLSearchParams(range);
+    if (!start || !end) return;
+    const query = new URLSearchParams({
+      start: `${start}T00:00:00`,
+      end: `${end}T23:59:59`,
+    });
     setLoading(true);
     setError("");
     setResult(null);
-    request<HeatmapResponse | ComparisonResponse>(
-      `/api/v1/northline/${view}?${query}`,
+    request<HeatmapResponse | ComparisonResponse | WeatherResponse>(
+      `/api/v1/northline/${view === "weather" ? "weather-analysis" : view}?${query}`,
       { signal: controller.signal },
     )
       .then((value) => {
@@ -355,10 +391,48 @@ function NorthlineNetworkView({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [issueTime, view]);
+  }, [end, start, view]);
   if (loading) return <p role="status">Loading {view.replace("-", " ")}…</p>;
   if (error) return <p role="alert">{error}</p>;
   if (!result) return null;
+  if (view === "weather") {
+    const weather = result as WeatherResponse;
+    return (
+      <section aria-labelledby="northline-weather-title">
+        <h3 id="northline-weather-title">Weather and recorded traffic</h3>
+        <p>
+          {weather.interpretation}. Values compare recorded windows and do not
+          estimate a causal effect.
+        </p>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Weather</th>
+                <th>Recorded windows</th>
+                <th>Mean vehicles / 30 min</th>
+                <th>Mean speed km/h</th>
+                <th>Mean travel min</th>
+                <th>Mean rainfall mm</th>
+              </tr>
+            </thead>
+            <tbody>
+              {weather.rows.map((row) => (
+                <tr key={row.weather_condition}>
+                  <th>{row.weather_condition}</th>
+                  <td>{row.recorded_windows.toLocaleString()}</td>
+                  <td>{row.mean_volume.toFixed(1)}</td>
+                  <td>{row.mean_speed.toFixed(1)}</td>
+                  <td>{row.mean_travel_minutes.toFixed(2)}</td>
+                  <td>{row.mean_rainfall.toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    );
+  }
   if (view === "comparison") {
     const rows = (result as ComparisonResponse).rows;
     return (
@@ -442,6 +516,138 @@ function NorthlineNetworkView({
         </table>
       </div>
     </section>
+  );
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function NorthlineDataTools({
+  summary,
+  forecast,
+  start,
+  end,
+  selectedRoads,
+  error,
+  onStart,
+  onEnd,
+  onRoads,
+  onError,
+}: {
+  summary: Summary | null;
+  forecast: Forecast;
+  start: string;
+  end: string;
+  selectedRoads: string[];
+  error: string;
+  onStart: (value: string) => void;
+  onEnd: (value: string) => void;
+  onRoads: (value: string[]) => void;
+  onError: (value: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const toggleRoad = (roadId: string) =>
+    onRoads(
+      selectedRoads.includes(roadId)
+        ? selectedRoads.filter((item) => item !== roadId)
+        : [...selectedRoads, roadId],
+    );
+  async function exportCsv() {
+    setBusy(true);
+    onError("");
+    const query = new URLSearchParams({
+      start: `${start}T00:00:00`,
+      end: `${end}T23:59:59`,
+    });
+    selectedRoads.forEach((roadId) => query.append("road_id", roadId));
+    try {
+      saveBlob(
+        await requestFile(`/api/v1/northline/export.csv?${query}`),
+        "northline-observations.csv",
+      );
+    } catch (reason) {
+      onError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="northline-data-tools">
+      <summary>Data range and evidence exports</summary>
+      <div className="toolbar">
+        <label>
+          Range start
+          <input
+            aria-label="Northline range start"
+            type="date"
+            value={start}
+            max={end}
+            onChange={(event) => onStart(event.target.value)}
+          />
+        </label>
+        <label>
+          Range end
+          <input
+            aria-label="Northline range end"
+            type="date"
+            value={end}
+            min={start}
+            onChange={(event) => onEnd(event.target.value)}
+          />
+        </label>
+      </div>
+      <fieldset>
+        <legend>Roads included in CSV</legend>
+        <div className="northline-road-options">
+          {summary?.segments.map((segment) => (
+            <label key={segment.road_id}>
+              <input
+                type="checkbox"
+                checked={selectedRoads.includes(segment.road_id)}
+                onChange={() => toggleRoad(segment.road_id)}
+              />
+              {segment.road_name}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="toolbar">
+        <button
+          type="button"
+          disabled={busy || !start || !end || selectedRoads.length === 0}
+          onClick={() => void exportCsv()}
+        >
+          {busy ? "Preparing CSV…" : "Export selected observations (CSV)"}
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            saveBlob(
+              new Blob([JSON.stringify(forecast, null, 2)], {
+                type: "application/json",
+              }),
+              "northline-selected-forecast.json",
+            )
+          }
+        >
+          Export selected forecast (JSON)
+        </button>
+      </div>
+      <p>
+        CSV contains recorded historical observations. JSON contains the
+        selected forecast identity, predictions and retrospective targets.
+      </p>
+      {selectedRoads.length === 0 && (
+        <p>Select at least one road for CSV export.</p>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </details>
   );
 }
 
