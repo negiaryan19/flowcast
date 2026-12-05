@@ -79,13 +79,16 @@ BiLSTM reads both directions **within the past input window only**.
 | 120 | congestion_level | gradient_boosting_balanced | macro-F1 0.765 |
 | 120 | accident_risk | random_forest | ROC-AUC 0.572; PR-AUC 0.017; Brier 0.01059; P/R 0.039/0.056 |
 
-## Error analysis (h=30 volume & congestion)
+## Error analysis snapshot (h=30 volume & congestion)
 
 - Residual mean bias: `0.98`, residual std: `59.23`, p95 abs error: `127.19` veh/30min.
 - Peak-hour MAE (`07–09, 17–19`): `68.62` vs off-peak MAE: `30.54`.
 - Weekday MAE: `44.37` vs weekend MAE: `31.44`.
 - Volume MAE by target weather: clear: 39.57, cloudy: 39.28, fog: 53.15, rain: 49.84.
 - Congestion (`gradient_boosting_balanced`) confusion matrix [Free, Mod, Heavy, Severe]: `[[9246, 655, 0, 0], [222, 3495, 383, 20], [0, 249, 918, 422], [0, 1, 220, 765]]`.
+
+All-horizon residuals, subgroup errors, calibration tables, confusion matrices and risk operating
+points are in [NORTHLINE_ERROR_ANALYSIS.md](NORTHLINE_ERROR_ANALYSIS.md).
 
 ## Model card and limitations
 

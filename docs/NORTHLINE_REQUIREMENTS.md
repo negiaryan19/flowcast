@@ -32,10 +32,10 @@ Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact
 
 | Dimension | PRD Target | Measured Result | Met? |
 | --- | --- | --- | --- |
-| Volume forecast accuracy | MAPE `<= 12%` | **`9.47%` (+30m), `10.19%` (+60m), `10.21%` (+90m), `10.27%` (+120m)** (RF/HistGB) | **Yes** |
-| Congestion classification | Macro-F1 `>= 0.80` | `0.765` (+30/60m), `0.769` (+90m), `0.767` (+120m) (`Heavy`/`Severe` overlap) | No (Gap) |
-| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.570` (+30m), `0.583` (+60m), `0.553` (+90m), `0.548` (+120m) (base rate `~0.85%`) | No (Gap) |
-| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | BiLSTM/LSTM test RMSE `63.48–69.60` vs classical `60.11–61.77` | No (Gap) |
+| Volume forecast accuracy | MAPE `<= 12%` | **`9.31%`, `9.44%`, `10.12%`, `10.15%`** for +30/+60/+90/+120m | **Yes** |
+| Congestion classification | Macro-F1 `>= 0.80` | `0.755–0.766` (`Heavy`/`Severe` overlap) | No (Gap) |
+| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.551–0.600` (base rate `~0.85%`) | No (Gap) |
+| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | Best sequence `61.29–65.87` vs classical `59.23–61.41` | No (Gap) |
 | Corridor inference speed | `<= 30 s` for all 25 segments | **`2.343 s`** (cold load + feature build + 25-segment h30 inference across 181,200 grid rows) | **Yes** |
 | Memory footprint | `>= 150k` rows on 16 GB RAM | **181,200 rows**, peak process RSS **`658.4 MB`** | **Yes** |
 | Reproducibility | Seeded & deterministic rerun | `seed=42`, `torch.use_deterministic_algorithms(True)`, full checksums in `manifest.json` | **Yes** |
@@ -44,7 +44,7 @@ Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact
 
 ## Honest Scope Notes & Remaining Gaps
 
-- **Unmet quantitative ML thresholds**: As tabulated above, congestion macro-F1 (`0.765–0.769`), rare-event accident-risk ROC-AUC (`0.548–0.583`), and recurrent sequence RMSE (`63.48–74.13`) do not surpass their PRD targets or tabular ensembles on the strict leakage-safe split.
+- **Unmet quantitative ML thresholds**: Congestion macro-F1 (`0.755–0.766`), rare-event accident-risk ROC-AUC (`0.551–0.600`), and sequence RMSE (`61.29–70.55`) do not surpass their PRD targets or tabular ensembles on the strict leakage-safe split.
 - **Data limitations**: `travel_time` is supplied derived data (not independent GPS ground truth); segment topology/lengths for corridor-sum ETA are not supplied; source-local timestamps lack an explicit timezone label (`Northline · assignment dataset`).
 - **Environment note**: On macOS ARM64, importing `torch` before `xgboost` caused a native `libomp` segfault when unpickling XGBoost artifacts; `ml/northline/sequence.py` and `tests/test_northline.py` now preload `xgboost` before `torch` when both are installed.
 
