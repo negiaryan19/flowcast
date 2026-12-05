@@ -1,6 +1,6 @@
 # FlowCast mentor demonstration
 
-Verified 3 December 2026 IST. Allow five minutes. Read [the mentor report](../MENTOR_REVIEW_REPORT.md) for metrics and limitations.
+Verified 6 December 2026 IST. Allow seven minutes. Read [the mentor report](../MENTOR_REVIEW_REPORT.md) for metrics and limitations.
 
 ## Start safely
 
@@ -30,10 +30,11 @@ Open http://localhost:5173 and choose **Explore demo workspace**; API documentat
 3. **Explain and evaluate (60 seconds).** Open SHAP for that row. Expected output plus contributions explains the selected model prediction. Switch to Sensitivity and explain its different meaning. In Model lab show that validation chose Random Forest, while test measures final error. +1h MAE is 135.71 and RMSE 208.65 vehicles/hour; weekly seasonal test MAE is 297.79.
 4. **Run a scenario (60 seconds).** Change rainfall and run the weather scenario. Read baseline, simulated volume and estimated difference in vehicles/hour. These are changed-input model estimates, not causal weather effects. Sign in/create a local account to save, rename and export scenarios; their original forecast identity is retained.
 5. **Show safeguards (60 seconds).** Show observed anomaly timestamps and forecast advisory alerts. In System health point to the as-of monitoring window, counts and pending labels. Its errors exclude observations later than the selected issue time. Whole-test drift is separately retrospective.
-6. **Copilot and scope (30 seconds).** With the local demo command, Copilot displays the missing-key state while the rest of the dashboard works. Tool-grounded answers and wrong-context failures are covered by automated tests using mocked provider transport; a live provider run is still outstanding. State that live traffic, congestion, travel time and accident risk require additional data.
+6. **Show the Northline extension (90 seconds).** Open **Northline corridor**. Change the 30/60/90/120-minute horizon, then show the recorded congestion heatmap, road comparison, champion scoreboard, interval calibration, weather associations and formula-safe exports. Explain that these are historical assignment observations across 25 segments; source timezone/provenance remain unconfirmed and no live sensor feed is connected.
+7. **Copilot and scope (30 seconds).** With the local demo command, Copilot displays the missing-key state while the rest of the dashboard works. Tool-grounded answers and wrong-context failures are covered by automated tests using mocked provider transport; a live provider run is still outstanding. Distinguish the UCI volume-only benchmark from the Northline historical multi-output extension and do not claim either is live traffic.
 
 ## Submission evidence
 
-Show `MODEL_CARD.md`, `docs/evaluation-2026-12-02.json`, and the 158 backend / 19 browser test results in the mentor report. CSV history includes issue time, target time, horizon, model version, actual, forecast and error. Do not show old screenshots or old Gradient Boosting metrics as current results.
+Show `MODEL_CARD.md`, `docs/NORTHLINE_MODEL_CARDS.md`, `docs/NORTHLINE_TECHNICAL_REPORT.md`, and the verified **187 collected backend / 22 browser** results. CSV history includes issue time, target time, horizon, model version, actual, forecast and error. Do not show old screenshots or old Gradient Boosting metrics as current results.
 
 Request mentor agreement on the historical volume scope, geography and report format. This is a local review; no public deployment is part of this verification.

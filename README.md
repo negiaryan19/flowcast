@@ -47,7 +47,7 @@ API docs are available at `http://localhost:8000/docs` and the UI at `http://loc
 ## Verification
 
 ```bash
-ruff check api ml tests utils
+ruff check api ml tests dashboard scripts
 FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= FLOWCAST_VERIFY_ARTIFACTS=true python -m pytest tests -ra
 cd frontend
 npm audit --audit-level=high
