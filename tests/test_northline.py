@@ -589,3 +589,25 @@ def test_causal_imputation_iqr_capping_and_treatment_evaluation(northline_source
         "iqr_capped_features",
     }
     assert ablation["recommended_mode"] in ablation["variants"]
+
+
+def test_generate_data_quality_report(northline_source, tmp_path):
+    from ml.northline.report import generate_data_quality_report
+
+    path = northline_source / "traffic_sensor_log.csv"
+    data = pd.read_csv(path)
+    data.loc[0, "traffic_volume"] = -5
+    data.to_csv(path, index=False)
+    frame, quality, rejected = prepare(northline_source)
+    out_dir = tmp_path / "processed"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "quality.json").write_text(json.dumps(quality))
+    rejected.to_csv(out_dir / "rejected.csv", index=False)
+    report_path = generate_data_quality_report(
+        data_dir=out_dir, output_path=tmp_path / "NORTHLINE_DATA_QUALITY.md"
+    )
+    content = report_path.read_text()
+    assert "# Northline Data Quality Report" in content
+    assert "Before vs After Missing Values" in content
+    assert "invalid traffic_volume" in content
+    assert "Alignment Rules & Unresolved Limitations" in content
