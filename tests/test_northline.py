@@ -541,3 +541,51 @@ def test_real_northline_artifacts():
             assert (
                 len({value["test"]["sample_count"] for value in item["candidates"].values()}) == 1
             )
+
+
+def test_causal_imputation_iqr_capping_and_treatment_evaluation(northline_source):
+    from ml.northline.data import (
+        apply_causal_imputation,
+        apply_iqr_bounds,
+        evaluate_cleaning_treatments,
+        fit_iqr_bounds,
+    )
+
+    data, _, _ = prepare(northline_source)
+    # Inject a 2-step gap and a 4-step gap in NL001 so limit=2 fills only short gaps causally.
+    nl1 = data.index[data["road_id"] == "NL001"].to_numpy()
+    orig_val = float(data.loc[nl1[9], "traffic_volume"])
+    data.loc[nl1[10], "traffic_volume"] = np.nan
+    data.loc[nl1[11], "traffic_volume"] = np.nan
+    for idx in nl1[20:24]:
+        data.loc[idx, "traffic_volume"] = np.nan
+
+    imputed, stats = apply_causal_imputation(data, columns=("traffic_volume",), max_gap_windows=2)
+    assert imputed.loc[nl1[10], "traffic_volume"] == orig_val
+    assert imputed.loc[nl1[11], "traffic_volume"] == orig_val
+    assert imputed.loc[nl1[10], "traffic_volume_imputed_flag"] == 1
+    assert pd.isna(imputed.loc[nl1[22], "traffic_volume"])
+    assert pd.isna(imputed.loc[nl1[23], "traffic_volume"])
+    assert stats["traffic_volume"]["imputed_cells"] == 4
+
+    # Feature-only causal imputation & training IQR caps never modify ground-truth targets.
+    train_subset = data.iloc[:150].copy()
+    bounds = fit_iqr_bounds(train_subset, columns=("traffic_volume",), multiplier=1.5)
+    capped, cap_counts = apply_iqr_bounds(data, bounds)
+    assert cap_counts["traffic_volume"] > 0
+    assert capped["traffic_volume"].max() <= bounds["traffic_volume"][1]
+
+    raw_features, _ = build_features(data, 30, causal_ffill_windows=0)
+    imp_features, _ = build_features(data, 30, causal_ffill_windows=2, iqr_bounds=bounds)
+    missing_targets = raw_features["target_traffic_volume"].isna()
+    assert pd.isna(imp_features.loc[missing_targets, "target_traffic_volume"]).all()
+    assert not pd.isna(imp_features["traffic_volume_lag_0"].iloc[nl1[10]])
+
+    ablation = evaluate_cleaning_treatments(data, horizon_minutes=30)
+    assert ablation["targets_imputed"] is False
+    assert ablation["evaluation_split"] == "validation"
+    assert set(ablation["variants"]) >= {
+        "raw_missing_indicators",
+        "iqr_capped_features",
+    }
+    assert ablation["recommended_mode"] in ablation["variants"]
