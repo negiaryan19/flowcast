@@ -126,6 +126,148 @@ def test_segment_boundaries_and_sequences(northline_source):
     assert windows[0, -1] == 47
     with pytest.raises(ValueError, match="complete half-hour"):
         build_features(data.drop(index=1), 30)
+    assert pd.isna(frame.loc[400, "vc_ratio_lag_1"])
+    assert "corridor_mean_vc" in frame.columns
+    assert "target_hour" in frame.columns
+
+
+def test_class_weighted_congestion_candidates_tune_cleanly(northline_source):
+    from ml.northline.train import candidates, preprocess
+    from ml.northline.tuning import purged_folds, tune
+
+    data, _, _ = prepare(northline_source)
+    frame, features = build_features(data, 30)
+    partitions, _ = split_partitions(frame)
+    # Create synthetic multi-class congestion target strictly in training split
+    rng = np.random.default_rng(42)
+    y = pd.Series(rng.choice([0, 1, 2, 3], size=len(frame), p=[0.6, 0.25, 0.1, 0.05]))
+    folds = []
+    for fit_idx, val_idx in purged_folds(frame, partitions["train"]):
+        tf = preprocess(features)
+        folds.append(
+            (
+                tf.fit_transform(frame.loc[fit_idx, features]),
+                tf.transform(frame.loc[val_idx, features]),
+                fit_idx,
+                val_idx,
+            )
+        )
+    cand = candidates(True, include_xgboost=False, congestion=True)
+    expected = {"gradient_boosting_balanced", "random_forest_balanced", "logistic_balanced"}
+    assert expected <= set(cand)
+    tuned, report = tune(
+        cand["gradient_boosting_balanced"], "gradient_boosting_balanced", folds, y, True, False
+    )
+    assert len(report) >= 2
+    assert tuned.get_params()["class_weight"] == "balanced"
+
+
+def test_validation_threshold_multiplier_optimization_and_serving():
+    from sklearn.metrics import f1_score
+
+    from ml.northline import service
+    from ml.northline.train import apply_class_multipliers, fit_class_multipliers
+
+    # Class 2 is slightly penalized below 0.50 in raw argmax despite true label 2.
+    y_val = np.array([0, 0, 1, 1, 2, 2, 3, 3])
+    proba = np.array(
+        [
+            [0.8, 0.1, 0.05, 0.05],
+            [0.7, 0.2, 0.05, 0.05],
+            [0.1, 0.7, 0.1, 0.1],
+            [0.1, 0.6, 0.2, 0.1],
+            [0.1, 0.45, 0.35, 0.1],
+            [0.1, 0.42, 0.38, 0.1],
+            [0.05, 0.05, 0.1, 0.8],
+            [0.05, 0.05, 0.2, 0.7],
+        ]
+    )
+    raw_f1 = f1_score(y_val, proba.argmax(axis=1), average="macro")
+    multipliers, baseline, tuned = fit_class_multipliers(y_val, proba)
+    assert baseline == pytest.approx(raw_f1)
+    assert tuned > baseline
+    assert apply_class_multipliers(proba, multipliers)[4] == 2
+
+    class _DummyModel:
+        classes_ = np.array([0, 1, 2, 3])
+
+        def predict(self, x):
+            return np.argmax(self.predict_proba(x), axis=1)
+
+        def predict_proba(self, x):
+            return np.array([[0.1, 0.45, 0.35, 0.1]] * len(x))
+
+    class _IdentityTF:
+        def transform(self, x):
+            return np.zeros((len(x), 1))
+
+    row = pd.DataFrame([{"x": 1.0}])
+    bundle = {
+        "model": _DummyModel(),
+        "preprocessor": _IdentityTF(),
+        "features": ["x"],
+        "champion": "dummy",
+        "target": "congestion_level",
+        "class_multipliers": multipliers,
+    }
+    pred, _ = service.evaluate_row(row, bundle)
+    assert int(pred) == 2
+
+
+def test_calibrated_svm_platt_and_risk_threshold(northline_source):
+    from ml.northline import service
+    from ml.northline.train import (
+        CalibratedLinearSVC,
+        PlattRiskCalibrator,
+        candidates,
+        select_risk_threshold,
+    )
+
+    rng = np.random.default_rng(7)
+    x = rng.normal(size=(120, 4))
+    y = (x[:, 0] + 0.5 * x[:, 1] > 1.3).astype(int)
+    svm = CalibratedLinearSVC(C=0.05, class_weight="balanced", random_state=42).fit(x, y)
+    probs = svm.predict_proba(x)[:, 1]
+    assert np.all((probs >= 0) & (probs <= 1))
+    cal = PlattRiskCalibrator().fit(y, probs)
+    calibrated = cal.predict_proba(probs)
+    assert np.all((calibrated >= 0) & (calibrated <= 1))
+    thresh = select_risk_threshold(y, calibrated)
+    assert 0.01 <= thresh <= 0.99
+    assert "linear_svm_calibrated" in candidates(True, include_xgboost=False, risk=True)
+
+    data, _, _ = prepare(northline_source)
+    frame, features = build_features(data, 30)
+    assert {"accident_count_mean_48", "speed_anomaly_z", "corridor_accident_rate"} <= set(features)
+
+    class _DummyRisk:
+        classes_ = np.array([0, 1])
+
+        def predict(self, arr):
+            return np.zeros(len(arr), dtype=int)
+
+        def predict_proba(self, arr):
+            return np.array([[0.25, 0.75]] * len(arr))
+
+    class _IdTF:
+        def transform(self, arr):
+            return np.zeros((len(arr), 1))
+
+    served, _ = service.evaluate_row(
+        pd.DataFrame([{"x": 1.0}]),
+        {
+            "model": _DummyRisk(),
+            "preprocessor": _IdTF(),
+            "features": ["x"],
+            "champion": "dummy",
+            "target": "accident_risk",
+            "probability_calibrator": cal,
+        },
+    )
+    assert 0.0 <= served <= 1.0
+    assert served == pytest.approx(float(cal.predict_proba([0.75])[0]))
+    assert PlattRiskCalibrator.__module__ == "ml.northline.estimators"
+    assert CalibratedLinearSVC.__module__ == "ml.northline.estimators"
 
 
 def test_future_values_do_not_change_issue_features(northline_source):
@@ -219,6 +361,75 @@ def test_recurrent_shapes_and_no_future_window_values():
     for kind in ("lstm", "gru", "bilstm"):
         network = RecurrentForecaster(3, kind)
         assert network(torch.zeros(2, 3, 3)).shape == (2,)
+        deep = RecurrentForecaster(3, kind, hidden_size=12, num_layers=2)
+        assert deep(torch.zeros(2, 5, 3)).shape == (2,)
+
+
+def test_sequence_preprocess_applies_minmax_on_bounded_features(northline_source):
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is optional and not installed")
+    from ml.northline.sequence import sequence_preprocess
+
+    data, _, _ = prepare(northline_source)
+    frame, features = build_features(data, 30)
+    parts, _ = split_partitions(frame)
+    tf = sequence_preprocess(features)
+    tf.fit(frame.loc[parts["train"], features])
+    transformed = tf.transform(frame.loc[parts["train"], features])
+    names = tf.get_feature_names_out()
+    bounded_mask = [n.startswith("bounded__") for n in names]
+    assert any(bounded_mask)
+    bounded_vals = transformed[:, bounded_mask]
+    assert np.all((bounded_vals >= -1e-6) & (bounded_vals <= 1.0 + 1e-6))
+
+
+def test_tcn_is_strictly_causal_and_multitask_emits_dual_heads():
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is optional and not installed")
+    from ml.northline.sequence import MultiTaskRecurrentForecaster, TemporalConvNet
+
+    torch = pytest.importorskip("torch")
+    torch.set_num_threads(1)
+
+    tcn = TemporalConvNet(input_size=4, hidden_size=8, num_layers=2).eval()
+    seq_a = torch.randn(2, 10, 4)
+    seq_b = seq_a.clone()
+    seq_b[:, 6:, :] += 100.0  # Perturb strictly future steps after index 5.
+    with torch.no_grad():
+        out_a = tcn.forward_sequence(seq_a)
+        out_b = tcn.forward_sequence(seq_b)
+    assert out_a.shape == (2, 10)
+    assert tcn(seq_a).shape == (2,)
+    assert torch.allclose(out_a[:, :6], out_b[:, :6], atol=1e-5)
+
+    mtl = MultiTaskRecurrentForecaster(input_size=4, hidden_size=8, num_layers=1)
+    vol, logits = mtl(seq_a)
+    assert vol.shape == (2,)
+    assert logits.shape == (2, 4)
+
+
+def test_convergence_summary_tracks_best_epoch_and_early_stop():
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is optional and not installed")
+    from ml.northline.sequence import convergence_summary
+
+    curve = [
+        {"epoch": 1, "training_mse_scaled": 0.9, "validation_mse_scaled": 0.85},
+        {"epoch": 2, "training_mse_scaled": 0.6, "validation_mse_scaled": 0.55},
+        {"epoch": 3, "training_mse_scaled": 0.4, "validation_mse_scaled": 0.61},
+    ]
+    summary = convergence_summary(curve, max_epochs=10)
+    assert summary["epochs_run"] == 3
+    assert summary["best_epoch"] == 2
+    assert summary["min_val_loss"] == pytest.approx(0.55)
+    assert summary["generalization_gap"] == pytest.approx(0.06)
+    assert summary["early_stopped"] is True
 
 
 def test_training_control_requires_owner_configuration(monkeypatch):

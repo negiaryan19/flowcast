@@ -20,4 +20,8 @@ The existing FastAPI/React/MapLibre architecture and historical/simulated UI lab
 
 No live Gemini execution, managed cloud PostgreSQL migration, Render/Vercel public deployment, load test, or penetration assessment was performed. Standard and E2E suites use isolated SQLite and disable dotenv to prevent production credential access, while PostgreSQL integration tests target a disposable local `postgres:17-alpine` container.
 
-The original brief's congestion, travel-time and accident-risk outputs and any live-data claims remain unsupported without matched datasets. Seek mentor acceptance of the historical volume core. See [manual tasks](docs/MANUAL_TASKS.md).
+The original brief's congestion, travel-time and accident-risk outputs for the UCI I-94 corridor and any live-data claims remain unsupported without matched datasets. See [manual tasks](docs/MANUAL_TASKS.md).
+
+## Northline corridor upgrade (4 December 2026 IST)
+
+Added a dedicated multi-segment Northline pipeline (`ml/northline/*`, `api/northline.py`, `dashboard/northline.py`, `frontend/src/components/Northline.tsx`) covering the 25-segment, 30-minute supplied corridor datasets (`traffic_sensor_log.csv`, `weather_observations.csv`, `calendar_events.csv`) across 30, 60, 90, and 120-minute horizons for traffic volume, average speed, travel time, congestion level, and accident risk, alongside random-initialized LSTM/GRU/BiLSTM benchmarks. Raw CSVs, generated artifacts, and local reports stay excluded from Git. Measured results — including met targets (volume MAPE 9.47%–10.27% <= 12%) and unmet PRD thresholds (congestion macro-F1 0.765–0.769 < 0.80, accident-risk ROC-AUC 0.548–0.583 < 0.75, recurrent sequence RMSE 63.48–74.13 vs classical 60.11–61.77) — are recorded in [Northline evaluation](docs/NORTHLINE_EVALUATION.md) and [Northline requirements](docs/NORTHLINE_REQUIREMENTS.md).

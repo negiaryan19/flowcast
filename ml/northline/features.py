@@ -52,8 +52,62 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     for column in ("road_capacity", "public_holiday", "event_flag", "roadwork_flag"):
         result[column] = data[column]
         features.append(column)
-    result["volume_capacity_ratio"] = data.traffic_volume / (data.road_capacity / 2)
+    for column in ("share_2w", "share_car", "share_lcv", "share_hcv", "signal_timing"):
+        result[column] = (
+            pd.to_numeric(data[column], errors="coerce") if column in data.columns else np.nan
+        )
+        features.append(column)
+    vc_ratio = data.traffic_volume / (data.road_capacity / 2)
+    result["volume_capacity_ratio"] = vc_ratio
     features.append("volume_capacity_ratio")
+    vc_group = vc_ratio.groupby(data["road_id"], sort=False)
+    for lag in (0, 1, 2, 48, 336):
+        name = f"vc_ratio_lag_{lag}"
+        result[name] = vc_group.shift(lag)
+        features.append(name)
+    for window in (4, 8):
+        name = f"vc_ratio_mean_{window}"
+        result[name] = vc_group.transform(
+            lambda values, size=window: values.rolling(size, min_periods=1).mean()
+        )
+        features.append(name)
+    result["vc_ratio_std_4"] = vc_group.transform(
+        lambda values: values.rolling(4, min_periods=2).std()
+    )
+    result["vc_diff_1"] = result["vc_ratio_lag_0"] - result["vc_ratio_lag_1"]
+    result["vc_diff_48"] = result["vc_ratio_lag_0"] - result["vc_ratio_lag_48"]
+    result["speed_drop_1"] = result["avg_speed_lag_0"] - result["avg_speed_lag_1"]
+    result["speed_drop_48"] = result["avg_speed_lag_0"] - result["avg_speed_lag_48"]
+    result["occupancy_diff_1"] = result["occupancy_lag_0"] - result["occupancy_lag_1"]
+    # Same issue-time cross-segment corridor state never reads future timestamps.
+    result["corridor_mean_vc"] = result.groupby("issue_time")["volume_capacity_ratio"].transform(
+        "mean"
+    )
+    result["corridor_mean_speed"] = result.groupby("issue_time")["avg_speed_lag_0"].transform(
+        "mean"
+    )
+    result["corridor_accident_rate"] = result.groupby("issue_time")[
+        "accident_count_lag_0"
+    ].transform("mean")
+    result["accident_count_mean_48"] = group["accident_count"].transform(
+        lambda values: values.rolling(48, min_periods=1).mean()
+    )
+    result["speed_anomaly_z"] = (
+        result["avg_speed_lag_0"] - result["avg_speed_mean_8"]
+    ) / result["avg_speed_std_8"].clip(lower=1.0)
+    features += [
+        "vc_ratio_std_4",
+        "vc_diff_1",
+        "vc_diff_48",
+        "speed_drop_1",
+        "speed_drop_48",
+        "occupancy_diff_1",
+        "corridor_mean_vc",
+        "corridor_mean_speed",
+        "corridor_accident_rate",
+        "accident_count_mean_48",
+        "speed_anomaly_z",
+    ]
     # Hourly accumulated weather is unavailable until the following clock hour.
     weather_columns = [
         "weather_station_id",
@@ -91,14 +145,24 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     )
     result["weekend"] = result.target_time.dt.dayofweek.ge(5).astype(float)
     result["peak_period"] = result.target_time.dt.hour.isin([7, 8, 9, 17, 18, 19]).astype(float)
+    result["target_hour"] = result.target_time.dt.hour + result.target_time.dt.minute / 60.0
     result["holiday_peak"] = result.public_holiday * result.peak_period
+    result["vc_x_peak"] = result["volume_capacity_ratio"] * result["peak_period"]
+    result["rain_x_vc"] = result["rain_flag"] * result["volume_capacity_ratio"]
+    result["low_vis_x_peak"] = result["low_visibility"] * result["peak_period"]
+    result["rain_x_hcv"] = result["rain_flag"] * result["share_hcv"]
     result["capacity_headroom"] = data.road_capacity / 2 - data.traffic_volume
     features += [
         "rain_flag",
         "low_visibility",
         "weekend",
         "peak_period",
+        "target_hour",
         "holiday_peak",
+        "vc_x_peak",
+        "rain_x_vc",
+        "low_vis_x_peak",
+        "rain_x_hcv",
         "capacity_headroom",
     ]
     for period, values in (
@@ -109,6 +173,7 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
             name = f"calendar_{period}_{operation}"
             result[name] = function(2 * np.pi * values / period)
             features.append(name)
+    result = result.copy()
     steps = horizon_minutes // 30 + 1
     for column in TARGETS:
         raw_column = "accident_count" if column == "accident_risk" else column
