@@ -8,8 +8,6 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
-from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import (
     HistGradientBoostingClassifier,
@@ -40,30 +38,13 @@ from threadpoolctl import threadpool_limits
 
 from ml.northline import HORIZONS_MINUTES
 from ml.northline.data import CLASSES
+from ml.northline.estimators import (
+    CalibratedLinearSVC,
+    LinearGradientDescent,
+    PlattRiskCalibrator,
+)
 from ml.northline.features import TARGETS, build_features, split_partitions
 from ml.northline.tuning import purged_folds, tune
-
-
-class LinearGradientDescent(RegressorMixin, BaseEstimator):
-    """NumPy MSE gradient descent; standardization belongs to training preprocessing."""
-
-    def __init__(self, epochs=200, learning_rate=0.005):
-        self.epochs = epochs
-        self.learning_rate = learning_rate
-
-    def fit(self, x, y):
-        self.intercept_ = float(np.mean(y))
-        self.coef_ = np.zeros(x.shape[1])
-        self.loss_curve_ = []
-        for _ in range(self.epochs):
-            residual = x @ self.coef_ + self.intercept_ - y
-            self.loss_curve_.append(float(np.mean(residual**2)))
-            self.coef_ -= self.learning_rate * 2 * (x.T @ residual) / len(y)
-            self.intercept_ -= self.learning_rate * 2 * float(np.mean(residual))
-        return self
-
-    def predict(self, x):
-        return x @ self.coef_ + self.intercept_
 
 
 def preprocess(columns):
@@ -125,77 +106,6 @@ def metrics(y, prediction, classification=False, probabilities=None, risk=False)
                 result["roc_auc"] = float(roc_auc_score(y, probabilities))
                 result["pr_auc"] = float(average_precision_score(y, probabilities))
     return result
-
-
-class CalibratedLinearSVC(ClassifierMixin, BaseEstimator):
-    """LinearSVC wrapped with internal sigmoid probability calibration."""
-
-    def __init__(self, C=0.01, class_weight="balanced", max_iter=2000, random_state=42):
-        self.C = C
-        self.class_weight = class_weight
-        self.max_iter = max_iter
-        self.random_state = random_state
-
-    def fit(self, x, y):
-        y_arr = np.asarray(y, dtype=int)
-        counts = np.bincount(y_arr, minlength=2)
-        base = LinearSVC(
-            C=self.C,
-            class_weight=self.class_weight,
-            dual=False,
-            max_iter=self.max_iter,
-            random_state=self.random_state,
-        )
-        self.classes_ = np.array([0, 1])
-        if counts.min() >= 2:
-            folds = min(3, int(counts.min()))
-            self.estimator_ = CalibratedClassifierCV(base, method="sigmoid", cv=folds)
-            self.estimator_.fit(x, y_arr)
-            self.calibrated_ = True
-        else:
-            base.fit(x, y_arr)
-            self.estimator_ = base
-            self.calibrated_ = False
-        return self
-
-    def predict_proba(self, x):
-        if self.calibrated_:
-            return self.estimator_.predict_proba(x)
-        margins = np.clip(self.estimator_.decision_function(x), -20.0, 20.0)
-        pos = 1.0 / (1.0 + np.exp(-margins))
-        return np.column_stack([1.0 - pos, pos])
-
-    def predict(self, x):
-        return (self.predict_proba(x)[:, 1] >= 0.5).astype(int)
-
-
-class PlattRiskCalibrator:
-    """1D logistic calibration on logit probabilities, fit strictly on calibration data."""
-
-    def __init__(self):
-        self.model = None
-        self.constant_prob = None
-
-    def _logits(self, probabilities):
-        clipped = np.clip(np.asarray(probabilities, dtype=float), 1e-6, 1.0 - 1e-6)
-        return np.log(clipped / (1.0 - clipped)).reshape(-1, 1)
-
-    def fit(self, y, probabilities):
-        y_arr = np.asarray(y, dtype=int)
-        if len(np.unique(y_arr)) < 2:
-            self.constant_prob = float(np.mean(y_arr))
-            self.model = None
-        else:
-            self.constant_prob = None
-            self.model = LogisticRegression(C=1.0, max_iter=200)
-            self.model.fit(self._logits(probabilities), y_arr)
-        return self
-
-    def predict_proba(self, probabilities):
-        probs = np.asarray(probabilities, dtype=float)
-        if self.model is None:
-            return probs if self.constant_prob is None else np.full_like(probs, self.constant_prob)
-        return self.model.predict_proba(self._logits(probs))[:, 1]
 
 
 def select_risk_threshold(y, probabilities):
@@ -263,12 +173,12 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
                 max_depth=10, min_samples_leaf=20, random_state=42
             ),
             "random_forest": RandomForestClassifier(
-                n_estimators=40, max_depth=12, min_samples_leaf=15, n_jobs=2, random_state=42
+                n_estimators=40, max_depth=12, min_samples_leaf=15, n_jobs=4, random_state=42
             ),
             "gradient_boosting": HistGradientBoostingClassifier(
                 max_iter=140 if congestion else 60, random_state=42
             ),
-            "linear_svm": LinearSVC(dual=False, max_iter=2000, random_state=42),
+            "linear_svm": LinearSVC(dual=False, max_iter=1500, tol=1e-3, random_state=42),
         }
         if congestion or risk:
             models.update(
@@ -277,11 +187,11 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
                         max_iter=400, class_weight="balanced"
                     ),
                     "random_forest_balanced": RandomForestClassifier(
-                        n_estimators=60,
+                        n_estimators=50,
                         max_depth=5 if risk else 14,
                         min_samples_leaf=50 if risk else 10,
                         class_weight="balanced_subsample",
-                        n_jobs=2,
+                        n_jobs=4,
                         random_state=42,
                     ),
                     "gradient_boosting_balanced": HistGradientBoostingClassifier(
@@ -296,7 +206,7 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
             )
         if risk:
             models["linear_svm_calibrated"] = CalibratedLinearSVC(
-                C=0.01, class_weight="balanced", random_state=42
+                C=0.01, class_weight="balanced", max_iter=1200, random_state=42
             )
     else:
         models = {
@@ -306,7 +216,12 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
                 max_depth=10, min_samples_leaf=20, random_state=42
             ),
             "random_forest": RandomForestRegressor(
-                n_estimators=40, max_depth=12, min_samples_leaf=15, n_jobs=2, random_state=42
+                n_estimators=40,
+                max_depth=12,
+                min_samples_leaf=15,
+                max_features=0.35,
+                n_jobs=4,
+                random_state=42,
             ),
             "gradient_boosting": HistGradientBoostingRegressor(max_iter=60, random_state=42),
         }
@@ -314,23 +229,29 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
         from xgboost import XGBClassifier, XGBRegressor
 
         constructor = XGBClassifier if classification else XGBRegressor
-        models["xgboost"] = constructor(n_estimators=60, max_depth=5, n_jobs=2, random_state=42)
+        models["xgboost"] = constructor(n_estimators=60, max_depth=5, n_jobs=4, random_state=42)
     return models
 
 
-def train_horizon(observations, horizon, output):
+def train_horizon(observations, horizon, output, targets=TARGETS):
     frame, columns = build_features(observations, horizon)
     partitions, boundaries = split_partitions(frame)
-    report = {
-        "horizon_minutes": horizon,
-        "boundaries": boundaries,
-        "targets": {},
-        "version": f"northline-1-h{horizon}",
-        "target_semantics": "window start at issue + horizon; available 30 minutes later",
-    }
+    eval_path = output / "evaluation.json"
+    pred_path = output / "test_predictions.csv"
+    report = (
+        json.loads(eval_path.read_text())
+        if tuple(targets) != TARGETS and eval_path.exists()
+        else {
+            "horizon_minutes": horizon,
+            "boundaries": boundaries,
+            "targets": {},
+            "version": f"northline-1-h{horizon}",
+            "target_semantics": "window start at issue + horizon; available 30 minutes later",
+        }
+    )
     output.mkdir(parents=True, exist_ok=True)
     predictions = []
-    for target in TARGETS:
+    for target in targets:
         classification = target in ("congestion_level", "accident_risk")
         risk = target == "accident_risk"
         y = frame[f"target_{target}"].copy()
@@ -555,8 +476,13 @@ def train_horizon(observations, horizon, output):
         example["observed"] = labels["test"]
         example["forecast"] = predicted_test
         predictions.append(example)
-    pd.concat(predictions).to_csv(output / "test_predictions.csv", index=False)
-    (output / "evaluation.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    new_pred = pd.concat(predictions)
+    if tuple(targets) != TARGETS and pred_path.exists():
+        existing = pd.read_csv(pred_path)
+        existing = existing.loc[~existing.target.isin(targets)]
+        new_pred = pd.concat([existing, new_pred], ignore_index=True)
+    new_pred.to_csv(pred_path, index=False)
+    eval_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
 
 
@@ -567,11 +493,12 @@ def main():
     )
     parser.add_argument("--output", type=Path, default=Path("artifacts/northline"))
     parser.add_argument("--horizons", type=int, nargs="+", default=list(HORIZONS_MINUTES))
+    parser.add_argument("--targets", nargs="+", choices=list(TARGETS), default=list(TARGETS))
     args = parser.parse_args()
     observations = pd.read_csv(args.data)
     with threadpool_limits(limits=2):
         for horizon in args.horizons:
-            train_horizon(observations, horizon, args.output / f"h{horizon}")
+            train_horizon(observations, horizon, args.output / f"h{horizon}", tuple(args.targets))
 
 
 if __name__ == "__main__":

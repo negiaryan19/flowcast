@@ -16,6 +16,8 @@ if importlib.util.find_spec("xgboost") is not None:
     importlib.import_module("xgboost")
 
 import torch  # noqa: E402
+
+torch.set_num_threads(1)
 from sklearn.compose import ColumnTransformer  # noqa: E402
 from sklearn.impute import SimpleImputer  # noqa: E402
 from sklearn.pipeline import make_pipeline  # noqa: E402
@@ -233,6 +235,26 @@ def _step_batch(network, kind, item):
     return vol_pred, vol_target, nn.functional.mse_loss(vol_pred, vol_target)
 
 
+def convergence_summary(curve, max_epochs):
+    """Summarize convergence speed and validation generalization gap from epoch history."""
+    if not curve:
+        return {}
+    best = min(curve, key=lambda row: row["validation_mse_scaled"])
+    return {
+        "epochs_run": len(curve),
+        "max_epochs": int(max_epochs),
+        "best_epoch": int(best["epoch"]),
+        "initial_train_loss": float(curve[0]["training_mse_scaled"]),
+        "final_train_loss": float(curve[-1]["training_mse_scaled"]),
+        "min_val_loss": float(best["validation_mse_scaled"]),
+        "final_val_loss": float(curve[-1]["validation_mse_scaled"]),
+        "generalization_gap": float(
+            curve[-1]["validation_mse_scaled"] - best["validation_mse_scaled"]
+        ),
+        "early_stopped": len(curve) < max_epochs,
+    }
+
+
 def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs, num_layers=1):
     torch.manual_seed(42)
     network = _build_network(input_size, kind, hidden_size, num_layers)
@@ -281,8 +303,8 @@ def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs, n
     return network, curve, best_loss
 
 
-def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
-    torch.set_num_threads(2)
+def train_sequences(observations, horizon, output, epochs=10, lengths=(12, 24)):
+    torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     frame, columns = build_features(observations, horizon)
     partitions, boundaries = split_partitions(frame)
@@ -309,7 +331,7 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
             if not np.array_equal(np.sort(subset[:, -1]), np.sort(index)):
                 raise ValueError("Sequence cohort differs from classical cohort")
             len_loaders[name] = DataLoader(
-                WindowDataset(x, y, subset, congestion=cong_y), batch_size=256, shuffle=False
+                WindowDataset(x, y, subset, congestion=cong_y), batch_size=512, shuffle=False
             )
         loaders_by_len[seq_len] = len_loaders
     output.mkdir(parents=True, exist_ok=True)
@@ -322,8 +344,7 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
         "models": {},
     }
     trial_grid = [
-        (lengths[0], 48, 1, 0.002),
-        (lengths[-1], 48, 1, 0.002),
+        (lengths[0], 48, 1, 0.0025),
         (lengths[-1], 48, 2, 0.0015),
     ]
     for kind in ("lstm", "gru", "bilstm", "multitask_lstm", "tcn"):
@@ -391,9 +412,11 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
             np.mean(np.abs(outputs["test"][0] - outputs["test"][1]) <= radius)
         )
         scores["test"]["interval_width_90"] = radius * 2
+        conv = convergence_summary(curve, epochs)
         results["models"][kind] = {
             "scores": scores,
             "training_curve": curve,
+            "convergence": conv,
             "best_validation_scaled_mse": best_loss,
             "hyperparameter_trials": [
                 {key: value for key, value in trial.items() if key != "network"} for trial in trials
@@ -401,6 +424,21 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
             "length": win_len,
             "hidden_size": winner["hidden_size"],
             "num_layers": winner["num_layers"],
+            "model_card": {
+                "architecture": kind,
+                "horizon_minutes": horizon,
+                "sequence_length": win_len,
+                "hidden_size": winner["hidden_size"],
+                "num_layers": winner["num_layers"],
+                "learning_rate": winner["learning_rate"],
+                "scaling": "MinMax [0,1] bounded + StandardScaler unbounded (fit train)",
+                "optimizer": "Adam(weight_decay=1e-4) + ReduceLROnPlateau(patience=1)",
+                "best_epoch": conv.get("best_epoch"),
+                "validation_rmse": scores["validation"]["rmse"],
+                "test_rmse": scores["test"]["rmse"],
+                "test_mae": scores["test"]["mae"],
+                "coverage_90": scores["test"]["coverage_90"],
+            },
         }
         torch.save(
             {
@@ -419,6 +457,14 @@ def train_sequences(observations, horizon, output, epochs=14, lengths=(12, 24)):
         )
     joblib.dump(transformer, output / "preprocessor.joblib", compress=3)
     (output / "evaluation.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
+    (output / "model_card.json").write_text(
+        json.dumps(
+            {name: item["model_card"] for name, item in results["models"].items()},
+            indent=2,
+            allow_nan=False,
+        )
+        + "\n"
+    )
     return results
 
 
@@ -428,7 +474,7 @@ def main():
         "--data", type=Path, default=Path("data/processed/northline/observations.csv")
     )
     parser.add_argument("--output", type=Path, default=Path("artifacts/northline"))
-    parser.add_argument("--epochs", type=int, default=14)
+    parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--lengths", type=int, nargs="+", default=[12, 24])
     parser.add_argument("--horizons", type=int, nargs="+", default=list(HORIZONS_MINUTES))
     args = parser.parse_args()

@@ -55,20 +55,21 @@ def generate():
     ]
     sequence_lines = [
         "",
-        "## Random-initialized recurrent benchmarks",
+        "## Random-initialized sequence benchmarks & convergence",
         "",
-        "Current runs evaluate one-layer LSTM, GRU, and BiLSTM (12 past windows,",
-        "Adam + weight decay, dropout 0.15, gradient clipping, plateau LR reduction,",
-        "eight-epoch maximum, early stopping with best-weight restoration) across",
-        "two validation-selected trial configs (`(24, 0.003)` vs `(16, 0.001)`).",
+        "Current runs evaluate residual-skip `lstm`, `gru`, `bilstm`, `multitask_lstm`, and "
+        "causal dilated `tcn` (`MinMax` bounded + `StandardScaler` unbounded inputs, Adam + "
+        "weight decay, plateau LR, gradient clipping, early stopping) tuned across sequence "
+        "lengths `(12, 24)` and layer depths `(1, 2)` on validation.",
         "BiLSTM reads both directions **within the past input window only**.",
         "",
         (
-            "| Horizon | Model | Hidden | Val RMSE | "
-            "Test RMSE | Test MAE | Test n | Beats classical? |"
+            "| Horizon | Model | Len | Hidden/L | Best Ep | Val RMSE | "
+            "Test RMSE | Test MAE | Gap | Beats classical? |"
         ),
-        "|---|---|---:|---:|---:|---:|---:|---|",
+        "|---|---|---:|---|---:|---:|---:|---:|---:|---|",
     ]
+    dl_cards = {}
     targets_lines = [
         "",
         "## Other targets",
@@ -81,39 +82,76 @@ def generate():
         "## Error analysis (h=30 volume & congestion)",
         "",
     ]
+    vol_mapes, cls_rmses, dl_all_rmses, cong_f1s, risk_aucs = [], [], [], [], []
+    multitask_notes = []
     for horizon in HORIZONS_MINUTES:
         report = evaluation(horizon)
         volume = report["targets"]["traffic_volume"]
         score = volume["candidates"][volume["champion"]]["test"]
         coverage = volume["intervals"]["0.9"]["coverage"]
+        vol_mapes.append(score["mape_nonzero"])
+        cls_rmses.append(score["rmse"])
         lines.append(
             f"| {horizon} min | {volume['champion']} | {score['mae']:.2f} | "
             f"{score['rmse']:.2f} | {score['r2']:.3f} | {score['mape_nonzero']:.2f}% | "
             f"{score['sample_count']} | {coverage:.2%} |"
         )
         sequence = json.loads((ARTIFACTS / f"h{horizon}/sequences/evaluation.json").read_text())
+        dl_cards[f"h{horizon}"] = {}
+        dl_rmses = {volume["champion"]: score["rmse"]}
         for name, entry in sequence["models"].items():
             s = entry["scores"]["test"]
+            conv = entry.get("convergence", {})
+            best_ep = conv.get("best_epoch", len(entry.get("training_curve", [])))
+            gap = conv.get("generalization_gap", 0.0)
+            seq_len = entry.get("length", sequence.get("length", 12))
+            layers = entry.get("num_layers", 1)
             sequence_lines.append(
-                f"| {horizon} | {name} | {entry.get('hidden_size', 24)} | "
-                f"{entry['scores']['validation']['rmse']:.2f} | "
-                f"{s['rmse']:.2f} | {s['mae']:.2f} | {s['sample_count']} | "
+                f"| {horizon} | {name} | {seq_len} | {entry.get('hidden_size', 24)}/{layers} | "
+                f"{best_ep} | {entry['scores']['validation']['rmse']:.2f} | "
+                f"{s['rmse']:.2f} | {s['mae']:.2f} | {gap:.4f} | "
                 f"{'Yes' if s['rmse'] < score['rmse'] else 'No'} |"
             )
+            dl_rmses[name] = s["rmse"]
+            dl_all_rmses.append(s["rmse"])
+            if name == "multitask_lstm" and "congestion_macro_f1" in s:
+                multitask_notes.append(
+                    f"- `h{horizon}` multi-task congestion head test macro-F1: "
+                    f"`{s['congestion_macro_f1']:.3f}`."
+                )
+            if entry.get("model_card"):
+                dl_cards[f"h{horizon}"][name] = entry["model_card"]
             curve = pd.DataFrame(entry["training_curve"]).set_index("epoch")
-            curve.plot(title=f"h{horizon} {name}: scaled MSE")
+            ax = curve.plot(title=f"h{horizon} {name} convergence (best epoch {best_ep})")
+            ax.axvline(best_ep, linestyle="--", alpha=0.6)
+            ax.set_ylabel("Scaled MSE loss")
+            ax.grid(alpha=0.25)
+            plt.tight_layout()
             plt.savefig(figures / f"h{horizon}-{name}-curve.png")
             plt.close("all")
+        pd.Series(dl_rmses).plot(
+            kind="bar", title=f"h{horizon}: Classical champion vs DL test RMSE"
+        )
+        plt.ylabel("RMSE (veh / 30 min)")
+        plt.tight_layout()
+        plt.savefig(figures / f"h{horizon}-dl-comparison.png")
+        plt.close("all")
         for target, entry in report["targets"].items():
             if target == "traffic_volume":
                 continue
             s = entry["candidates"][entry["champion"]]["test"]
             if target == "accident_risk":
+                risk_aucs.append(float(s.get("roc_auc", float("nan"))))
+                p_val = s.get("positive_precision", 0.0)
+                r_val = s.get("positive_recall", 0.0)
                 value = (
                     f"ROC-AUC {s.get('roc_auc', float('nan')):.3f}; "
-                    f"PR-AUC {s.get('pr_auc', float('nan')):.3f}; Brier {s['brier']:.5f}"
+                    f"PR-AUC {s.get('pr_auc', float('nan')):.3f}; "
+                    f"Brier {s['brier']:.5f}; "
+                    f"P/R {p_val:.3f}/{r_val:.3f}"
                 )
             elif target == "congestion_level":
+                cong_f1s.append(float(s["macro_f1"]))
                 value = f"macro-F1 {s['macro_f1']:.3f}"
             else:
                 value = f"MAE {s['mae']:.3f}; RMSE {s['rmse']:.3f}; R² {s['r2']:.3f}"
@@ -159,7 +197,15 @@ def generate():
                 f"- Congestion (`{cong['champion']}`) confusion matrix "
                 f"[Free, Mod, Heavy, Severe]: `{cm}`."
             )
-    lines += sequence_lines + targets_lines + error_lines
+    lines += sequence_lines + multitask_notes + targets_lines + error_lines
+    acceptance_summary = (
+        f"- Honest PRD acceptance summary: volume MAPE (`{min(vol_mapes):.2f}%–"
+        f"{max(vol_mapes):.2f}%` vs `<= 12%`), congestion macro-F1 (`{min(cong_f1s):.3f}–"
+        f"{max(cong_f1s):.3f}` vs `>= 0.80`), accident-risk ROC-AUC (`{min(risk_aucs):.3f}–"
+        f"{max(risk_aucs):.3f}` vs `>= 0.75`), and sequence RMSE (`{min(dl_all_rmses):.2f}–"
+        f"{max(dl_all_rmses):.2f}` vs classical `{min(cls_rmses):.2f}–{max(cls_rmses):.2f}`). "
+        "Cross-account saved Northline scenarios remain outside React."
+    )
     lines += [
         "",
         "## Model card and limitations",
@@ -171,9 +217,9 @@ def generate():
         "- Candidate hyperparameters are selected inside training via 2-fold purged expanding "
         "CV (`ml/northline/tuning.py`); partition selection uses validation RMSE "
         "(regression), validation macro-F1 (congestion), and validation ROC-AUC (accident risk).",
-        "- Recurrent sequence candidates are benchmarked with validation trial selection on the "
-        "exact classical test cohorts (`ml/northline/sequence.py`), and remain separate from "
-        "the tabular served champions unless a sequence model beats classical test RMSE.",
+        "- Sequence candidates (LSTM, GRU, BiLSTM, Multi-Task LSTM, and causal TCN) are "
+        "benchmarked on the exact classical test cohorts (`ml/northline/sequence.py`), with "
+        "per-model convergence summaries stored in `dl_model_cards.json`.",
         "- Independent calibration generates 80/90/95% regression prediction intervals; coverage",
         "  and mean width for every target are in each local evaluation.json.",
         "- Travel time is supplied derived data, not independent GPS travel-time ground truth.",
@@ -188,11 +234,7 @@ def generate():
         "prediction confidence, global importance, and CSV range exports; React "
         "(`frontend/src/components/Northline.tsx`) handles 25-segment replay, TreeSHAP "
         "explanations, weather scenarios, and monitoring; UCI V2 features remain unchanged.",
-        "- Honest PRD acceptance gaps: volume MAPE (`9.47%–10.27%`) meets `<= 12%`; "
-        "congestion macro-F1 (`0.765–0.769` vs `>= 0.80`), accident-risk ROC-AUC "
-        "(`0.548–0.583` vs `>= 0.75`), and recurrent sequence RMSE (`63.48–74.13` vs "
-        "classical `60.11–61.77`) remain below their PRD target thresholds. "
-        "Cross-account saved Northline scenarios remain outside React.",
+        acceptance_summary,
         "",
         "## Reproduction",
         "",
@@ -206,6 +248,7 @@ def generate():
         "",
     ]
     (ROOT / "docs/NORTHLINE_EVALUATION.md").write_text("\n".join(lines))
+    (ARTIFACTS / "dl_model_cards.json").write_text(json.dumps(dl_cards, indent=2) + "\n")
     manifest = {
         "sources": quality["sources"],
         "seed": 42,

@@ -266,6 +266,8 @@ def test_calibrated_svm_platt_and_risk_threshold(northline_source):
     )
     assert 0.0 <= served <= 1.0
     assert served == pytest.approx(float(cal.predict_proba([0.75])[0]))
+    assert PlattRiskCalibrator.__module__ == "ml.northline.estimators"
+    assert CalibratedLinearSVC.__module__ == "ml.northline.estimators"
 
 
 def test_future_values_do_not_change_issue_features(northline_source):
@@ -408,6 +410,26 @@ def test_tcn_is_strictly_causal_and_multitask_emits_dual_heads():
     vol, logits = mtl(seq_a)
     assert vol.shape == (2,)
     assert logits.shape == (2, 4)
+
+
+def test_convergence_summary_tracks_best_epoch_and_early_stop():
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch is optional and not installed")
+    from ml.northline.sequence import convergence_summary
+
+    curve = [
+        {"epoch": 1, "training_mse_scaled": 0.9, "validation_mse_scaled": 0.85},
+        {"epoch": 2, "training_mse_scaled": 0.6, "validation_mse_scaled": 0.55},
+        {"epoch": 3, "training_mse_scaled": 0.4, "validation_mse_scaled": 0.61},
+    ]
+    summary = convergence_summary(curve, max_epochs=10)
+    assert summary["epochs_run"] == 3
+    assert summary["best_epoch"] == 2
+    assert summary["min_val_loss"] == pytest.approx(0.55)
+    assert summary["generalization_gap"] == pytest.approx(0.06)
+    assert summary["early_stopped"] is True
 
 
 def test_training_control_requires_owner_configuration(monkeypatch):
