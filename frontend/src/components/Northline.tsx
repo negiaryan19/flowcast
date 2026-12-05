@@ -30,7 +30,8 @@ type History = {
   traffic_volume: number | null;
   avg_speed: number | null;
 };
-type AnalyticsView = "forecast" | "heatmap" | "comparison";
+type AnalyticsView =
+  "forecast" | "heatmap" | "comparison" | "models" | "confidence";
 type HeatmapResponse = {
   start: string;
   end: string;
@@ -54,6 +55,34 @@ type ComparisonResponse = {
     mean_travel_minutes: number;
     incident_windows: number;
     recorded_windows: number;
+  }[];
+};
+type EvaluationResponse = {
+  horizon_minutes: number;
+  version: string;
+  targets: Record<
+    string,
+    {
+      champion: string;
+      candidates: Record<string, { test: Record<string, number | number[][]> }>;
+      intervals: Record<
+        string,
+        { coverage: number; mean_width: number; calibration_count: number }
+      >;
+    }
+  >;
+};
+type SequenceResponse = {
+  classical_champion: string;
+  classical_test_rmse: number;
+  rows: {
+    model: string;
+    length: number;
+    validation_rmse: number;
+    test_rmse: number;
+    test_mae: number;
+    test_samples: number;
+    beats_classical: boolean;
   }[];
 };
 
@@ -170,6 +199,8 @@ export function Northline() {
             ["forecast", "Forecast replay"],
             ["heatmap", "Congestion heatmap"],
             ["comparison", "Road comparison"],
+            ["models", "Model performance"],
+            ["confidence", "Prediction confidence"],
           ] as const
         ).map(([value, label]) => (
           <button
@@ -184,12 +215,16 @@ export function Northline() {
           </button>
         ))}
       </div>
-      {analyticsView !== "forecast" && forecast && (
-        <NorthlineNetworkView
-          view={analyticsView}
-          issueTime={forecast.identity.issue_time}
-        />
-      )}
+      {analyticsView !== "forecast" &&
+        forecast &&
+        (analyticsView === "models" || analyticsView === "confidence" ? (
+          <NorthlineModelView view={analyticsView} horizon={horizon} />
+        ) : (
+          <NorthlineNetworkView
+            view={analyticsView}
+            issueTime={forecast.identity.issue_time}
+          />
+        ))}
       <div hidden={analyticsView !== "forecast"}>
         {loading && <p role="status">Loading selected Northline forecast…</p>}
         {error && <p role="alert">{error}</p>}
@@ -291,7 +326,7 @@ function NorthlineNetworkView({
   view,
   issueTime,
 }: {
-  view: Exclude<AnalyticsView, "forecast">;
+  view: "heatmap" | "comparison";
   issueTime: string;
 }) {
   const [result, setResult] = useState<
@@ -406,6 +441,186 @@ function NorthlineNetworkView({
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+function metric(value: number | number[][] | undefined, percent = false) {
+  if (typeof value !== "number") return "—";
+  return percent ? `${(value * 100).toFixed(1)}%` : value.toFixed(2);
+}
+
+function NorthlineModelView({
+  view,
+  horizon,
+}: {
+  view: "models" | "confidence";
+  horizon: number;
+}) {
+  const [evaluation, setEvaluation] = useState<EvaluationResponse | null>(null);
+  const [sequences, setSequences] = useState<SequenceResponse | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    setEvaluation(null);
+    setSequences(null);
+    const calls: [
+      Promise<EvaluationResponse>,
+      Promise<SequenceResponse> | null,
+    ] = [
+      request(`/api/v1/northline/evaluation?horizon=${horizon}`, {
+        signal: controller.signal,
+      }),
+      view === "models"
+        ? request(`/api/v1/northline/sequences?horizon=${horizon}`, {
+            signal: controller.signal,
+          })
+        : null,
+    ];
+    Promise.all([calls[0], calls[1]])
+      .then(([evaluationResult, sequenceResult]) => {
+        if (!controller.signal.aborted) {
+          setEvaluation(evaluationResult);
+          setSequences(sequenceResult);
+        }
+      })
+      .catch((reason: Error) => {
+        if (!controller.signal.aborted) setError(reason.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [horizon, view]);
+  if (loading) return <p role="status">Loading verified model evidence…</p>;
+  if (error) return <p role="alert">{error}</p>;
+  if (!evaluation) return null;
+  if (view === "confidence") {
+    const rows = Object.entries(evaluation.targets).filter(
+      ([, target]) => Object.keys(target.intervals).length > 0,
+    );
+    return (
+      <section aria-labelledby="northline-confidence-title">
+        <h3 id="northline-confidence-title">
+          Held-out prediction interval calibration
+        </h3>
+        <p>
+          Coverage and width were measured on the chronological test partition;
+          calibration used an earlier partition.
+        </p>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Target</th>
+                <th>Level</th>
+                <th>Empirical coverage</th>
+                <th>Mean width</th>
+                <th>Calibration samples</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.flatMap(([name, target]) =>
+                Object.entries(target.intervals).map(([level, interval]) => (
+                  <tr key={`${name}-${level}`}>
+                    <th>{name.replaceAll("_", " ")}</th>
+                    <td>{`${Number(level) * 100}%`}</td>
+                    <td>{metric(interval.coverage, true)}</td>
+                    <td>{interval.mean_width.toFixed(2)}</td>
+                    <td>{interval.calibration_count.toLocaleString()}</td>
+                  </tr>
+                )),
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section aria-labelledby="northline-model-title">
+      <h3 id="northline-model-title">Champion model scoreboard</h3>
+      <p>
+        Champions were selected on validation results. Metrics below use the
+        untouched chronological test partition.
+      </p>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Target</th>
+              <th>Champion</th>
+              <th>Test samples</th>
+              <th>MAE</th>
+              <th>RMSE</th>
+              <th>WAPE</th>
+              <th>Macro F1 / ROC AUC</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(evaluation.targets).map(([name, target]) => {
+              const test = target.candidates[target.champion].test;
+              return (
+                <tr key={name}>
+                  <th>{name.replaceAll("_", " ")}</th>
+                  <td>{target.champion.replaceAll("_", " ")}</td>
+                  <td>
+                    {typeof test.sample_count === "number"
+                      ? test.sample_count.toLocaleString()
+                      : "—"}
+                  </td>
+                  <td>{metric(test.mae)}</td>
+                  <td>{metric(test.rmse)}</td>
+                  <td>{metric(test.wape)}</td>
+                  <td>{metric(test.macro_f1 ?? test.roc_auc, true)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {sequences && (
+        <>
+          <h3>Sequence model comparison</h3>
+          <p>
+            The classical {sequences.classical_champion.replaceAll("_", " ")}{" "}
+            champion scored RMSE {sequences.classical_test_rmse.toFixed(2)}.
+            Sequence models remain research candidates unless they beat that
+            value.
+          </p>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>Input windows</th>
+                  <th>Validation RMSE</th>
+                  <th>Test RMSE</th>
+                  <th>Test MAE</th>
+                  <th>Test samples</th>
+                  <th>Promotion</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sequences.rows.map((row) => (
+                  <tr key={row.model}>
+                    <th>{row.model.toUpperCase()}</th>
+                    <td>{row.length}</td>
+                    <td>{row.validation_rmse.toFixed(2)}</td>
+                    <td>{row.test_rmse.toFixed(2)}</td>
+                    <td>{row.test_mae.toFixed(2)}</td>
+                    <td>{row.test_samples.toLocaleString()}</td>
+                    <td>{row.beats_classical ? "Eligible" : "Not promoted"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </section>
   );
 }
