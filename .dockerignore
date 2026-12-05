@@ -4,6 +4,8 @@
 !requirements.txt
 !api/
 !api/*.py
+!config/
+!config/*.yaml
 !db/
 !db/schema.sql
 !ml/

@@ -432,6 +432,25 @@ def test_convergence_summary_tracks_best_epoch_and_early_stop():
     assert summary["early_stopped"] is True
 
 
+def test_config_yaml_loading_overrides_and_validation(tmp_path):
+    from ml.northline.config import load_config
+
+    cfg = load_config()
+    assert cfg["horizons_minutes"] == [30, 60, 90, 120]
+    assert cfg["splits"]["train_end"] == pytest.approx(0.7)
+
+    custom = tmp_path / "custom.yaml"
+    custom.write_text("seed: 99\nsequence:\n  epochs: 5\n")
+    loaded = load_config(custom)
+    assert loaded["seed"] == 99
+    assert loaded["sequence"]["epochs"] == 5
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("splits:\n  train_end: 0.9\n  validation_end: 0.8\n  calibration_end: 0.85\n")
+    with pytest.raises(ValueError, match="splits"):
+        load_config(bad)
+
+
 def test_training_control_requires_owner_configuration(monkeypatch):
     from ml.northline import jobs
 

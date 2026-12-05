@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from ml.northline import HORIZONS_MINUTES
+from ml.northline.config import load_config
 
 TARGETS = ("traffic_volume", "avg_speed", "travel_time", "congestion_level", "accident_risk")
 
@@ -120,8 +121,9 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     weather = (
         data[weather_columns].drop_duplicates(["weather_station_id", "weather_timestamp"]).copy()
     )
+    cfg = load_config()["features"]
     weather["weather_available_time"] = pd.to_datetime(weather.weather_timestamp) + pd.Timedelta(
-        hours=1
+        hours=int(cfg["weather_delay_hours"])
     )
     left = result[["issue_time"]].assign(
         weather_station_id=data.weather_station_id, row_id=np.arange(len(data))
@@ -132,7 +134,7 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
         left_on="issue_time",
         right_on="weather_available_time",
         by="weather_station_id",
-        tolerance=pd.Timedelta(hours=2),
+        tolerance=pd.Timedelta(hours=int(cfg["weather_tolerance_hours"])),
         direction="backward",
     ).sort_values("row_id")
     for column in ("temperature", "rainfall", "visibility", "weather_condition"):
@@ -144,7 +146,7 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
         result.visibility.lt(1000).astype(float).where(result.visibility.notna())
     )
     result["weekend"] = result.target_time.dt.dayofweek.ge(5).astype(float)
-    result["peak_period"] = result.target_time.dt.hour.isin([7, 8, 9, 17, 18, 19]).astype(float)
+    result["peak_period"] = result.target_time.dt.hour.isin(cfg["peak_hours"]).astype(float)
     result["target_hour"] = result.target_time.dt.hour + result.target_time.dt.minute / 60.0
     result["holiday_peak"] = result.public_holiday * result.peak_period
     result["vc_x_peak"] = result["volume_capacity_ratio"] * result["peak_period"]
@@ -198,7 +200,9 @@ def split_partitions(frame: pd.DataFrame):
     times = np.sort(frame.issue_time.unique())
     if len(times) < 20:
         raise ValueError("At least 20 issue timestamps required")
-    boundaries = [pd.Timestamp(times[int(len(times) * ratio)]) for ratio in (0.7, 0.8, 0.9)]
+    splits = load_config()["splits"]
+    ratios = (splits["train_end"], splits["validation_end"], splits["calibration_end"])
+    boundaries = [pd.Timestamp(times[int(len(times) * ratio)]) for ratio in ratios]
     partitions = {}
     lower = pd.Timestamp(times[0])
     for name, upper in zip(("train", "validation", "calibration"), boundaries, strict=True):

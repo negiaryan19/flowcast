@@ -9,12 +9,14 @@ import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
+from ml.northline.config import load_config
 from ml.northline.data import CLASSES
 from ml.northline.features import TARGETS, build_features
 
+_CFG = load_config()
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data/processed/northline"
-ARTIFACTS = ROOT / "artifacts/northline"
+DATA = ROOT / _CFG["paths"]["processed_data"]
+ARTIFACTS = ROOT / _CFG["paths"]["artifacts"]
 UNITS = {
     "traffic_volume": "vehicles/30 minutes",
     "avg_speed": "km/h",
@@ -292,7 +294,8 @@ def monitoring(road_id, horizon, as_of):
     predictions["available_time"] = pd.to_datetime(predictions.target_time) + pd.Timedelta(
         minutes=30
     )
-    window_start = moment - pd.Timedelta(days=7)
+    cfg_mon = load_config()["monitoring"]
+    window_start = moment - pd.Timedelta(days=int(cfg_mon["window_days"]))
     selected = predictions.loc[
         predictions.road_id.eq(road_id)
         & predictions.target.eq("traffic_volume")
@@ -307,7 +310,7 @@ def monitoring(road_id, horizon, as_of):
         "sample_count": len(selected),
         "mode": "retrospective held-out evaluation; no live drift monitor",
     }
-    if len(selected) < 30:
+    if len(selected) < int(cfg_mon["minimum_samples"]):
         return {**result, "status": "insufficient_data"}
     error = selected.forecast - selected.observed
     return {

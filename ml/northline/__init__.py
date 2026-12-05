@@ -1,3 +1,5 @@
 """Northline half-hour corridor models, separate from the hourly UCI demonstration."""
 
-HORIZONS_MINUTES = (30, 60, 90, 120)
+from ml.northline.config import load_config
+
+HORIZONS_MINUTES = tuple(load_config()["horizons_minutes"])
