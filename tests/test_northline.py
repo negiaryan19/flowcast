@@ -680,3 +680,57 @@ def test_generate_multi_horizon_error_analysis(tmp_path):
         (artifacts / "figures" / f"h{horizon}-residuals.png").is_file()
         for horizon in HORIZONS_MINUTES
     )
+
+
+def test_read_only_analytics_and_formula_safe_export(monkeypatch):
+    from ml.northline import service
+
+    data = pd.DataFrame({
+        "road_id": ["NL-001", "NL-002", "NL-001"],
+        "road_name": ["=unsafe", "Second", "=unsafe"],
+        "timestamp": ["2025-05-20 08:00", "2025-05-20 08:00", "2025-05-20 08:30"],
+        "traffic_volume": [100, 200, 120], "avg_speed": [50, 40, 48],
+        "occupancy": [10, 20, 12], "congestion_level": ["Free-flow", "Moderate", "Free-flow"],
+        "travel_time": [2, 3, 2.1], "accident_count": [0, 1, 0],
+        "weather_condition": ["rain", "rain", "clear"], "temperature": [20, 20, 21],
+        "rainfall": [1, 1, 0], "visibility": [900, 900, 2000],
+        "public_holiday": [0, 0, 0], "event_flag": [0, 0, 0],
+        "roadwork_flag": [0, 1, 0], "observed_window": [True, True, True],
+    })
+    monkeypatch.setattr(service, "observations", lambda: data)
+    heatmap = service.heatmap("2025-05-20 08:00", "2025-05-20 08:30")
+    assert len(heatmap["rows"]) == 3
+    assert heatmap["class_order"] == ["Free-flow", "Moderate", "Heavy", "Severe"]
+    comparison = service.comparison("2025-05-20", "2025-05-20 23:59")
+    assert len(comparison["rows"]) == 2
+    assert service.weather_analysis()["interpretation"].endswith("not causal")
+    exported = service.export_csv(["NL-001"], "2025-05-20", "2025-05-20 23:59")
+    assert "'=unsafe" in exported
+    assert "NL-002" not in exported
+    with pytest.raises(ValueError, match="Unknown road"):
+        service.export_csv(["NL-999"])
+    with pytest.raises(ValueError, match="31 days"):
+        service.export_csv([], "2025-01-01", "2025-05-01")
+
+
+def test_northline_analytics_api_contracts(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from api.main import app
+    from ml.northline import service
+
+    monkeypatch.setattr(service, "heatmap", lambda start, end: {"rows": [], "start": start})
+    monkeypatch.setattr(service, "comparison", lambda start, end: {"rows": []})
+    monkeypatch.setattr(service, "weather_analysis", lambda start, end: {"rows": []})
+    monkeypatch.setattr(service, "sequences", lambda horizon: {"horizon_minutes": int(horizon)})
+    monkeypatch.setattr(service, "export_csv", lambda roads, start, end: "road_id\n'=formula\n")
+    client = TestClient(app)
+    assert client.get("/api/v1/northline/heatmap?start=2025-05-01").status_code == 200
+    assert client.get("/api/v1/northline/comparison").json() == {"rows": []}
+    assert client.get("/api/v1/northline/weather-analysis").status_code == 200
+    assert client.get("/api/v1/northline/sequences?horizon=120").json()[
+        "horizon_minutes"] == 120
+    response = client.get("/api/v1/northline/export.csv?road_id=NL-001")
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "attachment" in response.headers["content-disposition"]
+    assert "'=formula" in response.text
