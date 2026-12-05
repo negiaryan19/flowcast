@@ -4,19 +4,33 @@ import numpy as np
 import pandas as pd
 
 from ml.northline import HORIZONS_MINUTES
+from ml.northline.config import load_config
+from ml.northline.data import SENSOR_INPUT_COLUMNS, apply_causal_imputation, apply_iqr_bounds
 
 TARGETS = ("traffic_volume", "avg_speed", "travel_time", "congestion_level", "accident_risk")
 
 
-def build_features(observations: pd.DataFrame, horizon_minutes: int):
+def build_features(
+    observations: pd.DataFrame,
+    horizon_minutes: int,
+    causal_ffill_windows: int | None = None,
+    iqr_bounds: dict[str, tuple[float, float]] | None = None,
+):
     """Issue time is the end of the latest completed 30-minute observation.
 
     Target time denotes the START of a future window at issue + horizon. Target
     availability is target + 30min. Missing windows stay in the grid, so shifts
-    represent elapsed time rather than the next available observation.
+    represent elapsed time rather than the next available observation. Optional
+    causal imputation and training-fitted IQR caps act strictly on past input
+    features and never modify ground-truth target labels.
     """
     if horizon_minutes not in HORIZONS_MINUTES:
         raise ValueError(f"Unsupported horizon: {horizon_minutes}")
+    cfg_root = load_config()
+    clean_cfg = cfg_root["cleaning"]
+    if causal_ffill_windows is None:
+        imp_cfg = clean_cfg["causal_imputation"]
+        causal_ffill_windows = int(imp_cfg["max_gap_windows"]) if imp_cfg["enabled"] else 0
     data = observations.copy()
     data["timestamp"] = pd.to_datetime(data.timestamp)
     data = data.sort_values(["road_id", "timestamp"]).reset_index(drop=True)
@@ -25,6 +39,14 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     spacing = data.groupby("road_id").timestamp.diff().dropna()
     if not spacing.eq(pd.Timedelta(minutes=30)).all():
         raise ValueError("Features require the complete half-hour segment grid")
+    sensor_data = data.copy()
+    if iqr_bounds is not None:
+        sensor_data, _ = apply_iqr_bounds(sensor_data, iqr_bounds)
+    if causal_ffill_windows > 0:
+        sensor_data, _ = apply_causal_imputation(
+            sensor_data, max_gap_windows=causal_ffill_windows
+        )
+    sensor_group = sensor_data.groupby("road_id", sort=False)
     group = data.groupby("road_id", sort=False)
     result = data[["road_id"]].copy()
     result["issue_time"] = data.timestamp + pd.Timedelta(minutes=30)
@@ -35,20 +57,26 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     for column in ("traffic_volume", "avg_speed", "occupancy", "travel_time", "accident_count"):
         for lag in (0, 1, 2, 48, 336):
             name = f"{column}_lag_{lag}"
-            result[name] = group[column].shift(lag)
+            result[name] = sensor_group[column].shift(lag)
             features.append(name)
         for window in (4, 8):
             name = f"{column}_mean_{window}"
-            result[name] = group[column].transform(
+            result[name] = sensor_group[column].transform(
                 lambda values, size=window: values.rolling(size, min_periods=1).mean()
             )
             features.append(name)
             if column in ("traffic_volume", "avg_speed"):
                 std_name = f"{column}_std_{window}"
-                result[std_name] = group[column].transform(
+                result[std_name] = sensor_group[column].transform(
                     lambda values, size=window: values.rolling(size, min_periods=2).std()
                 )
                 features.append(std_name)
+    if causal_ffill_windows > 0:
+        for column in SENSOR_INPUT_COLUMNS:
+            flag = f"{column}_imputed_flag"
+            if flag in sensor_data.columns:
+                result[flag] = sensor_data[flag].to_numpy()
+                features.append(flag)
     for column in ("road_capacity", "public_holiday", "event_flag", "roadwork_flag"):
         result[column] = data[column]
         features.append(column)
@@ -57,10 +85,10 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
             pd.to_numeric(data[column], errors="coerce") if column in data.columns else np.nan
         )
         features.append(column)
-    vc_ratio = data.traffic_volume / (data.road_capacity / 2)
+    vc_ratio = sensor_data.traffic_volume / (sensor_data.road_capacity / 2)
     result["volume_capacity_ratio"] = vc_ratio
     features.append("volume_capacity_ratio")
-    vc_group = vc_ratio.groupby(data["road_id"], sort=False)
+    vc_group = vc_ratio.groupby(sensor_data["road_id"], sort=False)
     for lag in (0, 1, 2, 48, 336):
         name = f"vc_ratio_lag_{lag}"
         result[name] = vc_group.shift(lag)
@@ -89,7 +117,7 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     result["corridor_accident_rate"] = result.groupby("issue_time")[
         "accident_count_lag_0"
     ].transform("mean")
-    result["accident_count_mean_48"] = group["accident_count"].transform(
+    result["accident_count_mean_48"] = sensor_group["accident_count"].transform(
         lambda values: values.rolling(48, min_periods=1).mean()
     )
     result["speed_anomaly_z"] = (
@@ -120,8 +148,9 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
     weather = (
         data[weather_columns].drop_duplicates(["weather_station_id", "weather_timestamp"]).copy()
     )
+    cfg = load_config()["features"]
     weather["weather_available_time"] = pd.to_datetime(weather.weather_timestamp) + pd.Timedelta(
-        hours=1
+        hours=int(cfg["weather_delay_hours"])
     )
     left = result[["issue_time"]].assign(
         weather_station_id=data.weather_station_id, row_id=np.arange(len(data))
@@ -132,7 +161,7 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
         left_on="issue_time",
         right_on="weather_available_time",
         by="weather_station_id",
-        tolerance=pd.Timedelta(hours=2),
+        tolerance=pd.Timedelta(hours=int(cfg["weather_tolerance_hours"])),
         direction="backward",
     ).sort_values("row_id")
     for column in ("temperature", "rainfall", "visibility", "weather_condition"):
@@ -144,14 +173,14 @@ def build_features(observations: pd.DataFrame, horizon_minutes: int):
         result.visibility.lt(1000).astype(float).where(result.visibility.notna())
     )
     result["weekend"] = result.target_time.dt.dayofweek.ge(5).astype(float)
-    result["peak_period"] = result.target_time.dt.hour.isin([7, 8, 9, 17, 18, 19]).astype(float)
+    result["peak_period"] = result.target_time.dt.hour.isin(cfg["peak_hours"]).astype(float)
     result["target_hour"] = result.target_time.dt.hour + result.target_time.dt.minute / 60.0
     result["holiday_peak"] = result.public_holiday * result.peak_period
     result["vc_x_peak"] = result["volume_capacity_ratio"] * result["peak_period"]
     result["rain_x_vc"] = result["rain_flag"] * result["volume_capacity_ratio"]
     result["low_vis_x_peak"] = result["low_visibility"] * result["peak_period"]
     result["rain_x_hcv"] = result["rain_flag"] * result["share_hcv"]
-    result["capacity_headroom"] = data.road_capacity / 2 - data.traffic_volume
+    result["capacity_headroom"] = sensor_data.road_capacity / 2 - sensor_data.traffic_volume
     features += [
         "rain_flag",
         "low_visibility",
@@ -198,7 +227,9 @@ def split_partitions(frame: pd.DataFrame):
     times = np.sort(frame.issue_time.unique())
     if len(times) < 20:
         raise ValueError("At least 20 issue timestamps required")
-    boundaries = [pd.Timestamp(times[int(len(times) * ratio)]) for ratio in (0.7, 0.8, 0.9)]
+    splits = load_config()["splits"]
+    ratios = (splits["train_end"], splits["validation_end"], splits["calibration_end"])
+    boundaries = [pd.Timestamp(times[int(len(times) * ratio)]) for ratio in ratios]
     partitions = {}
     lower = pd.Timestamp(times[0])
     for name, upper in zip(("train", "validation", "calibration"), boundaries, strict=True):

@@ -2,6 +2,7 @@
 
 import json
 from functools import lru_cache
+from io import StringIO
 from pathlib import Path
 
 import joblib
@@ -9,12 +10,14 @@ import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
+from ml.northline.config import load_config
 from ml.northline.data import CLASSES
 from ml.northline.features import TARGETS, build_features
 
+_CFG = load_config()
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data/processed/northline"
-ARTIFACTS = ROOT / "artifacts/northline"
+DATA = ROOT / _CFG["paths"]["processed_data"]
+ARTIFACTS = ROOT / _CFG["paths"]["artifacts"]
 UNITS = {
     "traffic_volume": "vehicles/30 minutes",
     "avg_speed": "km/h",
@@ -207,6 +210,160 @@ def evaluation(horizon):
     return json.loads((ARTIFACTS / f"h{horizon}" / "evaluation.json").read_text())
 
 
+def _range(start=None, end=None, max_days=31):
+    data = observations()
+    timestamps = pd.to_datetime(data.timestamp)
+    minimum = timestamps.min()
+    maximum = timestamps.max()
+    lower = pd.Timestamp(start) if start else None
+    upper = pd.Timestamp(end) if end else None
+    if lower is None and upper is None:
+        upper = maximum
+        lower = max(minimum, upper - pd.Timedelta(days=max_days))
+    elif lower is None:
+        lower = max(minimum, upper - pd.Timedelta(days=max_days))
+    elif upper is None:
+        upper = min(maximum, lower + pd.Timedelta(days=max_days))
+    if lower.tzinfo is not None or upper.tzinfo is not None:
+        raise ValueError("Use source-local timestamps without an invented timezone")
+    if lower > upper:
+        raise ValueError("start must be on or before end")
+    if upper - lower > pd.Timedelta(days=max_days):
+        raise ValueError(f"Selected range must not exceed {max_days} days")
+    return data.loc[timestamps.between(lower, upper)].copy(), lower, upper
+
+
+def heatmap(start=None, end=None):
+    data, lower, upper = _range(start, end, max_days=7)
+    columns = [
+        "road_id",
+        "timestamp",
+        "congestion_level",
+        "observed_window",
+        "traffic_volume",
+        "avg_speed",
+    ]
+    return {
+        "start": lower.isoformat(),
+        "end": upper.isoformat(),
+        "class_order": list(CLASSES),
+        "rows": json.loads(data[columns].to_json(orient="records", date_format="iso")),
+    }
+
+
+def comparison(start=None, end=None):
+    data, lower, upper = _range(start, end)
+    if data.empty:
+        raise ValueError("No observations in selected range")
+    grouped = data.groupby(["road_id", "road_name"], as_index=False).agg(
+        mean_volume=("traffic_volume", "mean"),
+        mean_speed=("avg_speed", "mean"),
+        mean_travel_minutes=("travel_time", "mean"),
+        incident_windows=("accident_count", lambda values: int(values.gt(0).sum())),
+        recorded_windows=("observed_window", "sum"),
+    )
+    return {
+        "start": lower.isoformat(),
+        "end": upper.isoformat(),
+        "units": {
+            "mean_volume": "vehicles/30 minutes",
+            "mean_speed": "km/h",
+            "mean_travel_minutes": "minutes",
+        },
+        "rows": grouped.to_dict("records"),
+    }
+
+
+def weather_analysis(start=None, end=None):
+    data, lower, upper = _range(start, end)
+    known = data.loc[data.weather_condition.notna()]
+    grouped = known.groupby("weather_condition", as_index=False).agg(
+        mean_volume=("traffic_volume", "mean"),
+        mean_speed=("avg_speed", "mean"),
+        mean_travel_minutes=("travel_time", "mean"),
+        mean_rainfall=("rainfall", "mean"),
+        recorded_windows=("traffic_volume", "count"),
+    )
+    return {
+        "start": lower.isoformat(),
+        "end": upper.isoformat(),
+        "interpretation": "descriptive association from recorded historical windows; not causal",
+        "rows": grouped.to_dict("records"),
+    }
+
+
+def sequences(horizon):
+    report = json.loads((ARTIFACTS / f"h{horizon}/sequences/evaluation.json").read_text())
+    classical = evaluation(horizon)["targets"]["traffic_volume"]
+    classical_rmse = classical["candidates"][classical["champion"]]["test"]["rmse"]
+    rows = []
+    for name, item in report["models"].items():
+        test = item["scores"]["test"]
+        rows.append(
+            {
+                "model": name,
+                "length": item.get("length"),
+                "hidden_size": item.get("hidden_size"),
+                "num_layers": item.get("num_layers"),
+                "validation_rmse": item["scores"]["validation"]["rmse"],
+                "test_rmse": test["rmse"],
+                "test_mae": test["mae"],
+                "test_samples": test["sample_count"],
+                "beats_classical": test["rmse"] < classical_rmse,
+            }
+        )
+    return {
+        "horizon_minutes": int(horizon),
+        "classical_champion": classical["champion"],
+        "classical_test_rmse": classical_rmse,
+        "rows": rows,
+    }
+
+
+def _spreadsheet_safe(value):
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def export_csv(road_ids=None, start=None, end=None):
+    data, _, _ = _range(start, end)
+    selected_roads = list(dict.fromkeys(road_ids or []))
+    known = set(data.road_id.unique())
+    unknown = sorted(set(selected_roads) - known)
+    if unknown:
+        raise ValueError(f"Unknown road segments: {', '.join(unknown)}")
+    if selected_roads:
+        data = data.loc[data.road_id.isin(selected_roads)]
+    if data.empty:
+        raise ValueError("No observations in selected range")
+    columns = [
+        "road_id",
+        "road_name",
+        "timestamp",
+        "traffic_volume",
+        "avg_speed",
+        "occupancy",
+        "congestion_level",
+        "travel_time",
+        "accident_count",
+        "weather_condition",
+        "temperature",
+        "rainfall",
+        "visibility",
+        "public_holiday",
+        "event_flag",
+        "roadwork_flag",
+        "observed_window",
+    ]
+    result = data[columns].copy()
+    for column in result.select_dtypes(include="object"):
+        result[column] = result[column].map(_spreadsheet_safe)
+    buffer = StringIO()
+    result.to_csv(buffer, index=False, lineterminator="\n")
+    return buffer.getvalue()
+
+
 def explanation(road_id, horizon, issue_time):
     """Tree SHAP on the identical preprocessed row and volume champion."""
     import shap
@@ -292,7 +449,8 @@ def monitoring(road_id, horizon, as_of):
     predictions["available_time"] = pd.to_datetime(predictions.target_time) + pd.Timedelta(
         minutes=30
     )
-    window_start = moment - pd.Timedelta(days=7)
+    cfg_mon = load_config()["monitoring"]
+    window_start = moment - pd.Timedelta(days=int(cfg_mon["window_days"]))
     selected = predictions.loc[
         predictions.road_id.eq(road_id)
         & predictions.target.eq("traffic_volume")
@@ -307,7 +465,7 @@ def monitoring(road_id, horizon, as_of):
         "sample_count": len(selected),
         "mode": "retrospective held-out evaluation; no live drift monitor",
     }
-    if len(selected) < 30:
+    if len(selected) < int(cfg_mon["minimum_samples"]):
         return {**result, "status": "insufficient_data"}
     error = selected.forecast - selected.observed
     return {

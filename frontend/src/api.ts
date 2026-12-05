@@ -48,6 +48,25 @@ export async function request<T>(
   }
   return response.json() as Promise<T>;
 }
+export async function requestFile(path: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { credentials: "include" });
+  } catch {
+    throw new Error(
+      "Cannot reach FlowCast. Check that the local API is running, then try again.",
+    );
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(
+      typeof body?.detail === "string"
+        ? body.detail
+        : "The export could not be completed. Please try again.",
+    );
+  }
+  return response.blob();
+}
 export async function loadDashboard(horizon = 1) {
   const query = `?horizon=${horizon}`;
   const [forecast, history, model] = await Promise.all([

@@ -715,6 +715,64 @@ button svg {
   padding: 10px;
   text-align: left;
 }
+.northline-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 22px;
+}
+.northline-tabs button {
+  background: #f5f8ef;
+  border: 1px solid #dfe8d2;
+  color: #526345;
+}
+.northline-tabs button.active {
+  background: #d5eaa0;
+  border-color: #b8cf7c;
+  color: #27371d;
+}
+.northline-heatmap td {
+  min-width: 34px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid #fff;
+}
+.northline-heatmap .congestion-free-flow {
+  background: #d5eaa0;
+}
+.northline-heatmap .congestion-moderate {
+  background: #f4d77f;
+}
+.northline-heatmap .congestion-heavy {
+  background: #ec9c62;
+}
+.northline-heatmap .congestion-severe {
+  background: #c96452;
+}
+.northline-heatmap .congestion-missing {
+  background: #e8ece3;
+}
+.northline-data-tools {
+  margin: 18px 0;
+  border: 1px solid #e3ead8;
+  border-radius: 8px;
+  padding: 12px 16px;
+}
+.northline-road-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 16px;
+  max-height: 180px;
+  overflow: auto;
+}
+.northline-road-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.northline-road-options input {
+  min-height: auto;
+}
 .sidebar nav button {
   border: 0;
   background: transparent;

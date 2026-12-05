@@ -11,12 +11,12 @@ from ml.northline.report import generate
 from ml.northline.service import DATA
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--epochs", type=int, default=10)
-    args = parser.parse_args()
-    frame, quality, rejected = prepare(args.source)
+def run(source: Path, epochs: int = 10):
+    """Prepare data, train every model family and regenerate local evidence."""
+    source = source.expanduser().resolve()
+    if epochs < 1:
+        raise ValueError("epochs must be at least 1")
+    frame, quality, rejected = prepare(source)
     DATA.mkdir(parents=True, exist_ok=True)
     frame.to_csv(DATA / "observations.csv", index=False)
     rejected.to_csv(DATA / "rejected.csv", index=False)
@@ -34,11 +34,19 @@ def main():
             "--data",
             str(DATA / "observations.csv"),
             "--epochs",
-            str(args.epochs),
+            str(epochs),
         ],
         check=True,
     )
     generate()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--epochs", type=int, default=10)
+    args = parser.parse_args()
+    run(args.source, args.epochs)
 
 
 if __name__ == "__main__":

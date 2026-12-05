@@ -22,29 +22,29 @@ Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact
 | FR-11 | Attach confidence/uncertainty intervals | S | Done | 80/90/95% conformal intervals calibrated on held-out calibration partition (`88.52%–89.22%` empirical 90% coverage on volume); class probabilities reported for classification. |
 | FR-12 | Persist trained models & reload without retraining | M | Done | `artifacts/northline/h{30,60,90,120}/*.joblib` + `sequences/*.pt` loaded via `ml/northline/service.py` and verified by `test_real_northline_artifacts`. |
 | FR-13 | Present near-term predictions per segment on dashboard | M | Done | FastAPI `/api/v1/northline/*` (`api/northline.py`), React `Northline corridor` view (`frontend/src/components/Northline.tsx`), and Streamlit (`dashboard/northline.py`). |
-| FR-14 | Historical trends, congestion heatmap, road comparison | M | Done | Implemented across `dashboard/northline.py` (all 25 segments) and React history table. |
+| FR-14 | Historical trends, congestion heatmap, road comparison | M | Done | Implemented across `dashboard/northline.py` and React with recorded-data labels, replay-day range binding, and stale-response guards. |
 | FR-15 | Model metrics, feature importance & forecast plots | M | Done | `dashboard/northline.py` (`Model performance`, `Feature importance` with impurity/TreeSHAP fallback across all 4 horizons, `Forecast visualisation`), `ml/northline/report.py` plots, and React `Explain Northline forecast (SHAP)`. |
-| FR-16 | Weather-vs-traffic analysis view | S | Done | Streamlit `Weather vs traffic` descriptive table + interactive counterfactual weather simulator in both Streamlit and React. |
+| FR-16 | Weather-vs-traffic analysis view | S | Done | Streamlit and React descriptive weather tables plus an interactive counterfactual simulator; both explicitly distinguish association/model estimates from causal effects. |
 | FR-17 | Upload new CSVs and trigger prediction run | S | Done | `dashboard/northline.py` (`Upload and predict` validates uploaded 3-CSV sets in ephemeral temp dir via `service.forecast_uploaded` + `Local training` explicit job trigger via `ml/northline/jobs.py`). |
-| FR-18 | Export insights/report summary of selected range | C | Done | JSON forecast export, upload quality report download, and selected-segment CSV history export in `dashboard/northline.py`, plus generated [NORTHLINE_EVALUATION.md](NORTHLINE_EVALUATION.md). |
+| FR-18 | Export insights/report summary of selected range | C | Done | React JSON forecast and formula-safe multi-road/date CSV exports, Streamlit forecast/history/upload-quality downloads, plus generated [NORTHLINE_EVALUATION.md](NORTHLINE_EVALUATION.md). |
 
 ## PRD Section 3.3 Success Criteria & NFRs
 
 | Dimension | PRD Target | Measured Result | Met? |
 | --- | --- | --- | --- |
-| Volume forecast accuracy | MAPE `<= 12%` | **`9.47%` (+30m), `10.19%` (+60m), `10.21%` (+90m), `10.27%` (+120m)** (RF/HistGB) | **Yes** |
-| Congestion classification | Macro-F1 `>= 0.80` | `0.765` (+30/60m), `0.769` (+90m), `0.767` (+120m) (`Heavy`/`Severe` overlap) | No (Gap) |
-| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.570` (+30m), `0.583` (+60m), `0.553` (+90m), `0.548` (+120m) (base rate `~0.85%`) | No (Gap) |
-| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | BiLSTM/LSTM test RMSE `63.48–69.60` vs classical `60.11–61.77` | No (Gap) |
+| Volume forecast accuracy | MAPE `<= 12%` | **`9.31%`, `9.44%`, `10.12%`, `10.15%`** for +30/+60/+90/+120m | **Yes** |
+| Congestion classification | Macro-F1 `>= 0.80` | `0.755–0.766` (`Heavy`/`Severe` overlap) | No (Gap) |
+| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.551–0.600` (base rate `~0.85%`) | No (Gap) |
+| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | Best sequence `61.29–65.87` vs classical `59.23–61.41` | No (Gap) |
 | Corridor inference speed | `<= 30 s` for all 25 segments | **`2.343 s`** (cold load + feature build + 25-segment h30 inference across 181,200 grid rows) | **Yes** |
 | Memory footprint | `>= 150k` rows on 16 GB RAM | **181,200 rows**, peak process RSS **`658.4 MB`** | **Yes** |
 | Reproducibility | Seeded & deterministic rerun | `seed=42`, `torch.use_deterministic_algorithms(True)`, full checksums in `manifest.json` | **Yes** |
 | Reliability | `0` silent input drops | Every dropped/masked/duplicate row logged with source file & row in `rejected.csv` | **Yes** |
-| Dashboard views | All 9 PRD views + supporting modules | 12 Streamlit views verified error-free via `AppTest` + React Northline corridor (`21` Playwright E2E checks) | **Yes** |
+| Dashboard views | All 9 PRD views + supporting modules | 12 Streamlit views verified error-free via `AppTest`; 22 Playwright workflows passed, including 3 Northline workflows | **Yes** |
 
 ## Honest Scope Notes & Remaining Gaps
 
-- **Unmet quantitative ML thresholds**: As tabulated above, congestion macro-F1 (`0.765–0.769`), rare-event accident-risk ROC-AUC (`0.548–0.583`), and recurrent sequence RMSE (`63.48–74.13`) do not surpass their PRD targets or tabular ensembles on the strict leakage-safe split.
+- **Unmet quantitative ML thresholds**: Congestion macro-F1 (`0.755–0.766`), rare-event accident-risk ROC-AUC (`0.551–0.600`), and sequence RMSE (`61.29–70.55`) do not surpass their PRD targets or tabular ensembles on the strict leakage-safe split.
 - **Data limitations**: `travel_time` is supplied derived data (not independent GPS ground truth); segment topology/lengths for corridor-sum ETA are not supplied; source-local timestamps lack an explicit timezone label (`Northline · assignment dataset`).
 - **Environment note**: On macOS ARM64, importing `torch` before `xgboost` caused a native `libomp` segfault when unpickling XGBoost artifacts; `ml/northline/sequence.py` and `tests/test_northline.py` now preload `xgboost` before `torch` when both are installed.
 
@@ -53,7 +53,7 @@ Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact
 ```bash
 python -m pip install -r requirements-dev.txt
 python -m pip install -r requirements-northline.txt
-python -m ml.northline.pipeline --source /path/to/supplied-folder
+python scripts/reproduce_northline.py --source /path/to/supplied-folder
 FLOWCAST_VERIFY_NORTHLINE=true pytest tests/test_northline.py -ra
 streamlit run dashboard/northline.py
 ```

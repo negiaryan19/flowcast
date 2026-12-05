@@ -246,7 +246,8 @@ try:
             "starts training or modifies published models."
         )
         st.code(
-            "python -m ml.northline.pipeline --source /path/to/supplied-folder", language="bash"
+            "python scripts/reproduce_northline.py --source /path/to/supplied-folder",
+            language="bash",
         )
         status = jobs.status()
         st.write("Running" if status["running"] else "Idle")

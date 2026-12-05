@@ -79,9 +79,15 @@ Alongside the hourly I-94 benchmark, FlowCast integrates the 25-segment Northlin
 
 ```bash
 python -m pip install -r requirements-northline.txt
-python -m ml.northline.pipeline --source /path/to/supplied-folder
+python scripts/reproduce_northline.py --source /path/to/supplied-folder
 streamlit run dashboard/northline.py
 ```
+
+The reproduction command keeps the supplied CSVs, processed data and model
+artifacts local and ignored by Git. It validates and prepares the three source
+tables, retrains the four classical horizons and sequence benchmarks, then
+regenerates evaluation plots and reports. It is intentionally a full, long
+running rebuild; launching the existing demo does not require it.
 
 ## Project documents
 

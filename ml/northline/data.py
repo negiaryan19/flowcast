@@ -12,9 +12,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ml.northline.config import load_config
+
 FILES = ("traffic_sensor_log.csv", "weather_observations.csv", "calendar_events.csv")
 CLASSES = ("Free-flow", "Moderate", "Heavy", "Severe")
 STATIC = ["road_name", "latitude", "longitude", "weather_station_id", "road_capacity"]
+SENSOR_INPUT_COLUMNS = ("traffic_volume", "avg_speed", "occupancy", "travel_time")
 
 
 def _require(frame, columns, name):
@@ -233,14 +236,30 @@ def prepare(source: Path):
             },
         }
     )
+    cfg_cleaning = load_config()["cleaning"]
+    iqr_mult = float(cfg_cleaning["iqr_multiplier"])
+    z_thresh = float(cfg_cleaning["zscore_threshold"])
+    report["cleaning_config"] = {
+        "duplicate_policy": cfg_cleaning["duplicate_policy"],
+        "iqr_multiplier": iqr_mult,
+        "zscore_threshold": z_thresh,
+        "causal_imputation": dict(cfg_cleaning["causal_imputation"]),
+        "outlier_capping": dict(cfg_cleaning["outlier_capping"]),
+    }
     report["descriptive_outliers"] = {}
-    for column in ("traffic_volume", "avg_speed", "occupancy", "travel_time"):
+    for column in SENSOR_INPUT_COLUMNS:
         values = frame[column]
         q1, q3 = values.quantile([0.25, 0.75])
         iqr = q3 - q1
+        lower_fence = q1 - iqr_mult * iqr
+        upper_fence = q3 + iqr_mult * iqr
         report["descriptive_outliers"][column] = {
-            "iqr_flags": int((values.lt(q1 - 1.5 * iqr) | values.gt(q3 + 1.5 * iqr)).sum()),
-            "zscore_flags": int(((values - values.mean()).abs() > 3 * values.std()).sum()),
+            "q1": float(q1) if pd.notna(q1) else None,
+            "q3": float(q3) if pd.notna(q3) else None,
+            "iqr_lower_fence": float(lower_fence) if pd.notna(lower_fence) else None,
+            "iqr_upper_fence": float(upper_fence) if pd.notna(upper_fence) else None,
+            "iqr_flags": int((values.lt(lower_fence) | values.gt(upper_fence)).sum()),
+            "zscore_flags": int(((values - values.mean()).abs() > z_thresh * values.std()).sum()),
             "policy": "Descriptive audit only; extremes retained, never used as model features",
         }
     for entry in rejected:
@@ -248,13 +267,205 @@ def prepare(source: Path):
     return frame, report, pd.DataFrame(rejected, columns=["source_file", "source_row", "reason"])
 
 
+def apply_causal_imputation(
+    frame: pd.DataFrame,
+    columns: tuple[str, ...] = SENSOR_INPUT_COLUMNS,
+    max_gap_windows: int = 2,
+) -> tuple[pd.DataFrame, dict]:
+    """Forward-fill only short past gaps per segment without touching evaluation targets."""
+    if max_gap_windows < 0:
+        raise ValueError("max_gap_windows must be non-negative")
+    ordered = frame.copy()
+    ordered["timestamp"] = pd.to_datetime(ordered["timestamp"])
+    ordered = ordered.sort_values(["road_id", "timestamp"], kind="mergesort")
+    stats: dict[str, dict[str, int]] = {}
+    for column in columns:
+        if column not in ordered.columns:
+            continue
+        series = pd.to_numeric(ordered[column], errors="coerce")
+        before_missing = int(series.isna().sum())
+        if max_gap_windows > 0:
+            filled = series.groupby(ordered["road_id"], sort=False).ffill(limit=max_gap_windows)
+        else:
+            filled = series
+        imputed_mask = series.isna() & filled.notna()
+        ordered[column] = filled
+        ordered[f"{column}_imputed_flag"] = imputed_mask.astype(int)
+        stats[column] = {
+            "before_missing": before_missing,
+            "imputed_cells": int(imputed_mask.sum()),
+            "after_missing": int(filled.isna().sum()),
+        }
+    return ordered.reindex(frame.index), stats
+
+
+def fit_iqr_bounds(
+    train_frame: pd.DataFrame,
+    columns: tuple[str, ...] = SENSOR_INPUT_COLUMNS,
+    multiplier: float = 1.5,
+) -> dict[str, tuple[float, float]]:
+    """Compute non-negative IQR clipping fences solely from training observations."""
+    bounds: dict[str, tuple[float, float]] = {}
+    for column in columns:
+        if column not in train_frame.columns:
+            continue
+        values = pd.to_numeric(train_frame[column], errors="coerce").dropna()
+        if values.empty:
+            continue
+        q1, q3 = values.quantile([0.25, 0.75])
+        iqr = float(q3 - q1)
+        low = max(0.0, float(q1 - multiplier * iqr))
+        high = float(q3 + multiplier * iqr)
+        bounds[column] = (low, high)
+    return bounds
+
+
+def apply_iqr_bounds(
+    frame: pd.DataFrame,
+    bounds: dict[str, tuple[float, float]],
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Clip feature inputs to fitted IQR bounds; callers must keep raw target columns separate."""
+    capped = frame.copy()
+    counts: dict[str, int] = {}
+    for column, (low, high) in bounds.items():
+        if column not in capped.columns:
+            continue
+        values = pd.to_numeric(capped[column], errors="coerce")
+        counts[column] = int((values.lt(low) | values.gt(high)).sum())
+        capped[column] = values.clip(lower=low, upper=high)
+    return capped, counts
+
+
+def evaluate_cleaning_treatments(observations: pd.DataFrame, horizon_minutes: int = 30) -> dict:
+    """Compare causal imputation and training-fit IQR capping strictly on validation rows."""
+    from sklearn.compose import ColumnTransformer
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    from sklearn.impute import SimpleImputer
+    from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import OneHotEncoder
+
+    from ml.northline.features import build_features, split_partitions
+
+    cfg = load_config()
+    clean_cfg = cfg["cleaning"]
+    gap = max(1, int(clean_cfg["causal_imputation"]["max_gap_windows"]))
+    iqr_mult = float(clean_cfg["iqr_multiplier"])
+    seed = int(cfg["seed"])
+
+    baseline_frame, _ = build_features(observations, horizon_minutes, causal_ffill_windows=0)
+    partitions, boundaries = split_partitions(baseline_frame)
+    train_end = pd.Timestamp(boundaries["validation_start"])
+    obs_ts = pd.to_datetime(observations["timestamp"])
+    train_obs = observations.loc[(obs_ts + pd.Timedelta(minutes=30)) < train_end]
+    bounds = fit_iqr_bounds(train_obs, multiplier=iqr_mult)
+
+    _, ffill_stats = apply_causal_imputation(observations, max_gap_windows=gap)
+    _, cap_stats = apply_iqr_bounds(observations, bounds)
+
+    variants = (
+        ("raw_missing_indicators", 0, None),
+        (f"causal_ffill_gap{gap}", gap, None),
+        ("iqr_capped_features", 0, bounds),
+        (f"causal_ffill_gap{gap}_and_iqr_cap", gap, bounds),
+    )
+    results = {}
+    for mode_name, ffill_windows, mode_bounds in variants:
+        frame, feature_names = build_features(
+            observations,
+            horizon_minutes,
+            causal_ffill_windows=ffill_windows,
+            iqr_bounds=mode_bounds,
+        )
+        numeric_cols = [
+            col
+            for col in feature_names
+            if col not in ("road_id", "weather_condition")
+            and pd.api.types.is_numeric_dtype(frame[col])
+        ]
+        categorical_cols = [col for col in ("road_id", "weather_condition") if col in feature_names]
+        train_idx = [
+            idx for idx in partitions["train"] if pd.notna(frame.loc[idx, "target_traffic_volume"])
+        ]
+        val_idx = [
+            idx
+            for idx in partitions["validation"]
+            if pd.notna(frame.loc[idx, "target_traffic_volume"])
+        ]
+        x_train = frame.loc[train_idx, numeric_cols + categorical_cols]
+        y_train = frame.loc[train_idx, "target_traffic_volume"]
+        x_val = frame.loc[val_idx, numeric_cols + categorical_cols]
+        y_val = frame.loc[val_idx, "target_traffic_volume"]
+        prep = ColumnTransformer(
+            [
+                (
+                    "num",
+                    SimpleImputer(
+                        strategy="median", add_indicator=True, keep_empty_features=True
+                    ),
+                    numeric_cols,
+                ),
+                (
+                    "cat",
+                    OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+                    categorical_cols,
+                ),
+            ]
+        )
+        model = Pipeline(
+            [
+                ("prep", prep),
+                (
+                    "reg",
+                    HistGradientBoostingRegressor(max_iter=80, max_depth=6, random_state=seed),
+                ),
+            ]
+        )
+        model.fit(x_train, y_train)
+        pred = np.asarray(model.predict(x_val), dtype=float)
+        results[mode_name] = {
+            "causal_ffill_windows": ffill_windows,
+            "iqr_capped": mode_bounds is not None,
+            "imputed_input_cells": (
+                sum(item["imputed_cells"] for item in ffill_stats.values())
+                if ffill_windows > 0
+                else 0
+            ),
+            "capped_input_cells": sum(cap_stats.values()) if mode_bounds is not None else 0,
+            "validation_samples": len(y_val),
+            "val_mae": float(mean_absolute_error(y_val, pred)),
+            "val_rmse": float(root_mean_squared_error(y_val, pred)),
+            "val_r2": float(r2_score(y_val, pred)),
+        }
+    recommended = min(results, key=lambda key: results[key]["val_rmse"])
+    return {
+        "horizon_minutes": horizon_minutes,
+        "evaluation_split": "validation",
+        "targets_imputed": False,
+        "recommended_mode": recommended,
+        "bounds_fitted_on_train": {
+            col: [round(lo, 4), round(hi, 4)] for col, (lo, hi) in bounds.items()
+        },
+        "variants": results,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("data/processed/northline"))
+    parser.add_argument(
+        "--evaluate-treatments",
+        action="store_true",
+        help="Run validation-only causal imputation and IQR capping ablation benchmark.",
+    )
     args = parser.parse_args()
     frame, report, rejected = prepare(args.source)
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.evaluate_treatments:
+        ablation = evaluate_cleaning_treatments(frame)
+        report["causal_treatment_ablation"] = ablation
+        (args.output / "cleaning_ablation.json").write_text(json.dumps(ablation, indent=2) + "\n")
     frame.to_csv(args.output / "observations.csv", index=False)
     rejected.to_csv(args.output / "rejected.csv", index=False)
     (args.output / "quality.json").write_text(json.dumps(report, indent=2) + "\n")

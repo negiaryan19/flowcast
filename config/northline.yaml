@@ -1,0 +1,49 @@
+schema_version: 1
+seed: 42
+horizons_minutes: [30, 60, 90, 120]
+
+paths:
+  processed_data: data/processed/northline
+  artifacts: artifacts/northline
+
+splits:
+  train_end: 0.7
+  validation_end: 0.8
+  calibration_end: 0.9
+
+cleaning:
+  duplicate_policy: keep_most_complete
+  iqr_multiplier: 1.5
+  zscore_threshold: 3.0
+  causal_imputation:
+    enabled: false
+    max_gap_windows: 2
+  outlier_capping:
+    iqr_cap_features: false
+
+features:
+  sensor_lags: [0, 1, 2, 48, 336]
+  rolling_windows: [4, 8]
+  weather_delay_hours: 1
+  weather_tolerance_hours: 2
+  peak_hours: [7, 8, 9, 17, 18, 19]
+  congestion_vc_bins: [0.5, 0.8, 1.0]
+
+training:
+  cv_fold_starts: [0.5, 0.75]
+  max_cv_fit_rows: 12000
+  max_cv_val_rows: 6000
+  interval_coverages: [0.8, 0.9, 0.95]
+
+sequence:
+  epochs: 10
+  lengths: [12, 24]
+  hidden_size: 48
+  dropout: 0.15
+  batch_size: 512
+  patience: 4
+
+monitoring:
+  window_days: 7
+  minimum_samples: 30
+  upload_max_bytes: 45000000

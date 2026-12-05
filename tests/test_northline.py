@@ -432,6 +432,25 @@ def test_convergence_summary_tracks_best_epoch_and_early_stop():
     assert summary["early_stopped"] is True
 
 
+def test_config_yaml_loading_overrides_and_validation(tmp_path):
+    from ml.northline.config import load_config
+
+    cfg = load_config()
+    assert cfg["horizons_minutes"] == [30, 60, 90, 120]
+    assert cfg["splits"]["train_end"] == pytest.approx(0.7)
+
+    custom = tmp_path / "custom.yaml"
+    custom.write_text("seed: 99\nsequence:\n  epochs: 5\n")
+    loaded = load_config(custom)
+    assert loaded["seed"] == 99
+    assert loaded["sequence"]["epochs"] == 5
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("splits:\n  train_end: 0.9\n  validation_end: 0.8\n  calibration_end: 0.85\n")
+    with pytest.raises(ValueError, match="splits"):
+        load_config(bad)
+
+
 def test_training_control_requires_owner_configuration(monkeypatch):
     from ml.northline import jobs
 
@@ -522,3 +541,238 @@ def test_real_northline_artifacts():
             assert (
                 len({value["test"]["sample_count"] for value in item["candidates"].values()}) == 1
             )
+
+
+def test_causal_imputation_iqr_capping_and_treatment_evaluation(northline_source):
+    from ml.northline.data import (
+        apply_causal_imputation,
+        apply_iqr_bounds,
+        evaluate_cleaning_treatments,
+        fit_iqr_bounds,
+    )
+
+    data, _, _ = prepare(northline_source)
+    # Inject a 2-step gap and a 4-step gap in NL001 so limit=2 fills only short gaps causally.
+    nl1 = data.index[data["road_id"] == "NL001"].to_numpy()
+    orig_val = float(data.loc[nl1[9], "traffic_volume"])
+    data.loc[nl1[10], "traffic_volume"] = np.nan
+    data.loc[nl1[11], "traffic_volume"] = np.nan
+    for idx in nl1[20:24]:
+        data.loc[idx, "traffic_volume"] = np.nan
+
+    imputed, stats = apply_causal_imputation(data, columns=("traffic_volume",), max_gap_windows=2)
+    assert imputed.loc[nl1[10], "traffic_volume"] == orig_val
+    assert imputed.loc[nl1[11], "traffic_volume"] == orig_val
+    assert imputed.loc[nl1[10], "traffic_volume_imputed_flag"] == 1
+    assert pd.isna(imputed.loc[nl1[22], "traffic_volume"])
+    assert pd.isna(imputed.loc[nl1[23], "traffic_volume"])
+    assert stats["traffic_volume"]["imputed_cells"] == 4
+
+    # Feature-only causal imputation & training IQR caps never modify ground-truth targets.
+    train_subset = data.iloc[:150].copy()
+    bounds = fit_iqr_bounds(train_subset, columns=("traffic_volume",), multiplier=1.5)
+    capped, cap_counts = apply_iqr_bounds(data, bounds)
+    assert cap_counts["traffic_volume"] > 0
+    assert capped["traffic_volume"].max() <= bounds["traffic_volume"][1]
+
+    raw_features, _ = build_features(data, 30, causal_ffill_windows=0)
+    imp_features, _ = build_features(data, 30, causal_ffill_windows=2, iqr_bounds=bounds)
+    missing_targets = raw_features["target_traffic_volume"].isna()
+    assert pd.isna(imp_features.loc[missing_targets, "target_traffic_volume"]).all()
+    assert not pd.isna(imp_features["traffic_volume_lag_0"].iloc[nl1[10]])
+
+    ablation = evaluate_cleaning_treatments(data, horizon_minutes=30)
+    assert ablation["targets_imputed"] is False
+    assert ablation["evaluation_split"] == "validation"
+    assert set(ablation["variants"]) >= {
+        "raw_missing_indicators",
+        "iqr_capped_features",
+    }
+    assert ablation["recommended_mode"] in ablation["variants"]
+
+
+def test_generate_data_quality_report(northline_source, tmp_path):
+    from ml.northline.report import generate_data_quality_report
+
+    path = northline_source / "traffic_sensor_log.csv"
+    data = pd.read_csv(path)
+    data.loc[0, "traffic_volume"] = -5
+    data.to_csv(path, index=False)
+    frame, quality, rejected = prepare(northline_source)
+    out_dir = tmp_path / "processed"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "quality.json").write_text(json.dumps(quality))
+    rejected.to_csv(out_dir / "rejected.csv", index=False)
+    report_path = generate_data_quality_report(
+        data_dir=out_dir, output_path=tmp_path / "NORTHLINE_DATA_QUALITY.md"
+    )
+    content = report_path.read_text()
+    assert "# Northline Data Quality Report" in content
+    assert "Before vs After Missing Values" in content
+    assert "invalid traffic_volume" in content
+    assert "Alignment Rules & Unresolved Limitations" in content
+
+
+def test_generate_multi_horizon_error_analysis(tmp_path):
+    from ml.northline import HORIZONS_MINUTES
+    from ml.northline.report import generate_error_analysis
+
+    artifacts = tmp_path / "artifacts"
+    observations = pd.DataFrame(
+        {"road_id": ["NL-001"], "timestamp": ["2025-05-20 08:00:00"], "weather_condition": ["rain"]}
+    )
+    observations_path = tmp_path / "observations.csv"
+    observations.to_csv(observations_path, index=False)
+    for horizon in HORIZONS_MINUTES:
+        directory = artifacts / f"h{horizon}"
+        directory.mkdir(parents=True)
+        pd.DataFrame(
+            {
+                "road_id": ["NL-001", "NL-001"],
+                "issue_time": ["2025-05-20 07:00:00", "2025-05-20 07:00:00"],
+                "target_time": ["2025-05-20 08:00:00", "2025-05-20 08:00:00"],
+                "target": ["traffic_volume", "accident_risk"],
+                "observed": [100, 1],
+                "forecast": [90, 0.2],
+            }
+        ).to_csv(directory / "test_predictions.csv", index=False)
+        report = {
+            "targets": {
+                "traffic_volume": {
+                    "intervals": {
+                        "0.8": {"coverage": 0.8, "mean_width": 20, "calibration_count": 40},
+                        "0.9": {"coverage": 0.88, "mean_width": 30, "calibration_count": 40},
+                        "0.95": {"coverage": 0.94, "mean_width": 40, "calibration_count": 40},
+                    }
+                },
+                "congestion_level": {
+                    "champion": "tree",
+                    "candidates": {
+                        "tree": {"test": {"macro_f1": 0.7, "confusion_matrix": [[1, 0], [0, 1]]}}
+                    },
+                },
+                "accident_risk": {
+                    "champion": "logistic",
+                    "threshold_tuning": {"operating_threshold": 0.1},
+                    "candidates": {
+                        "logistic": {
+                            "test": {
+                                "positive_precision": 0.2,
+                                "positive_recall": 0.3,
+                                "positive_f1": 0.24,
+                                "roc_auc": 0.6,
+                                "pr_auc": 0.1,
+                            }
+                        }
+                    },
+                },
+            }
+        }
+        (directory / "evaluation.json").write_text(json.dumps(report))
+    output = generate_error_analysis(
+        artifacts, observations_path, tmp_path / "NORTHLINE_ERROR_ANALYSIS.md"
+    )
+    content = output.read_text()
+    assert all(f"## {horizon} minutes" in content for horizon in HORIZONS_MINUTES)
+    assert "Prediction interval calibration" in content
+    assert "positive precision/recall/F1" in content
+    assert all(
+        (artifacts / "figures" / f"h{horizon}-residuals.png").is_file()
+        for horizon in HORIZONS_MINUTES
+    )
+
+
+def test_read_only_analytics_and_formula_safe_export(monkeypatch):
+    from ml.northline import service
+
+    data = pd.DataFrame(
+        {
+            "road_id": ["NL-001", "NL-002", "NL-001"],
+            "road_name": ["=unsafe", "Second", "=unsafe"],
+            "timestamp": ["2025-05-20 08:00", "2025-05-20 08:00", "2025-05-20 08:30"],
+            "traffic_volume": [100, 200, 120],
+            "avg_speed": [50, 40, 48],
+            "occupancy": [10, 20, 12],
+            "congestion_level": ["Free-flow", "Moderate", "Free-flow"],
+            "travel_time": [2, 3, 2.1],
+            "accident_count": [0, 1, 0],
+            "weather_condition": ["rain", "rain", "clear"],
+            "temperature": [20, 20, 21],
+            "rainfall": [1, 1, 0],
+            "visibility": [900, 900, 2000],
+            "public_holiday": [0, 0, 0],
+            "event_flag": [0, 0, 0],
+            "roadwork_flag": [0, 1, 0],
+            "observed_window": [True, True, True],
+        }
+    )
+    monkeypatch.setattr(service, "observations", lambda: data)
+    heatmap = service.heatmap("2025-05-20 08:00", "2025-05-20 08:30")
+    assert len(heatmap["rows"]) == 3
+    assert isinstance(heatmap["rows"][0]["timestamp"], str)
+    assert heatmap["class_order"] == ["Free-flow", "Moderate", "Heavy", "Severe"]
+    comparison = service.comparison("2025-05-20", "2025-05-20 23:59")
+    assert len(comparison["rows"]) == 2
+    assert service.weather_analysis()["interpretation"].endswith("not causal")
+    exported = service.export_csv(["NL-001"], "2025-05-20", "2025-05-20 23:59")
+    assert "'=unsafe" in exported
+    assert "NL-002" not in exported
+    with pytest.raises(ValueError, match="Unknown road"):
+        service.export_csv(["NL-999"])
+    with pytest.raises(ValueError, match="31 days"):
+        service.export_csv([], "2025-01-01", "2025-05-01")
+
+
+def test_northline_analytics_api_contracts(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from api.main import app
+    from ml.northline import service
+
+    monkeypatch.setattr(service, "heatmap", lambda start, end: {"rows": [], "start": start})
+    monkeypatch.setattr(service, "comparison", lambda start, end: {"rows": []})
+    monkeypatch.setattr(service, "weather_analysis", lambda start, end: {"rows": []})
+    monkeypatch.setattr(service, "sequences", lambda horizon: {"horizon_minutes": int(horizon)})
+    monkeypatch.setattr(service, "export_csv", lambda roads, start, end: "road_id\n'=formula\n")
+    client = TestClient(app)
+    assert client.get("/api/v1/northline/heatmap?start=2025-05-01").status_code == 200
+    assert client.get("/api/v1/northline/comparison").json() == {"rows": []}
+    assert client.get("/api/v1/northline/weather-analysis").status_code == 200
+    assert client.get("/api/v1/northline/sequences?horizon=120").json()["horizon_minutes"] == 120
+    response = client.get("/api/v1/northline/export.csv?road_id=NL-001")
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "attachment" in response.headers["content-disposition"]
+    assert "'=formula" in response.text
+
+
+def test_reproduction_pipeline_orchestrates_isolated_training(monkeypatch, tmp_path):
+    from ml.northline import pipeline
+
+    processed = tmp_path / "processed"
+    source = tmp_path / "source"
+    source.mkdir()
+    frame = pd.DataFrame({"road_id": ["NL-001"], "timestamp": ["2025-01-01"]})
+    rejected = pd.DataFrame({"reason": ["invalid"]})
+    calls = []
+    generated = []
+    monkeypatch.setattr(pipeline, "DATA", processed)
+    monkeypatch.setattr(pipeline, "prepare", lambda path: (frame, {"rows": 1}, rejected))
+    monkeypatch.setattr(
+        pipeline.subprocess,
+        "run",
+        lambda command, check: calls.append((command, check)),
+    )
+    monkeypatch.setattr(pipeline, "generate", lambda: generated.append(True))
+    pipeline.run(source, epochs=4)
+    assert (processed / "observations.csv").is_file()
+    assert (processed / "rejected.csv").is_file()
+    assert json.loads((processed / "quality.json").read_text()) == {"rows": 1}
+    assert [call[0][2] for call in calls] == [
+        "ml.northline.train",
+        "ml.northline.sequence",
+    ]
+    assert calls[1][0][-2:] == ["--epochs", "4"]
+    assert all(check for _, check in calls)
+    assert generated == [True]
+    with pytest.raises(ValueError, match="at least 1"):
+        pipeline.run(source, epochs=0)

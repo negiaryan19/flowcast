@@ -1,8 +1,9 @@
 """Northline read-only historical analytics routes; no public retraining or uploads."""
 
 from enum import IntEnum
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from ml.northline import service
 
@@ -43,6 +44,43 @@ def history(road_id: str, limit: int = Query(default=96, ge=1, le=1000)):
 @router.get("/evaluation")
 def evaluation(horizon: Horizon = Horizon.half_hour):
     return run(service.evaluation, horizon)
+
+
+@router.get("/heatmap")
+def heatmap(start: str | None = None, end: str | None = None):
+    return run(service.heatmap, start, end)
+
+
+@router.get("/comparison")
+def comparison(start: str | None = None, end: str | None = None):
+    return run(service.comparison, start, end)
+
+
+@router.get("/weather-analysis")
+def weather_analysis(start: str | None = None, end: str | None = None):
+    return run(service.weather_analysis, start, end)
+
+
+@router.get("/sequences")
+def sequences(horizon: Horizon = Horizon.half_hour):
+    return run(service.sequences, horizon)
+
+
+@router.get("/export.csv")
+def export_csv(
+    road_id: Annotated[list[str] | None, Query()] = None,
+    start: str | None = None,
+    end: str | None = None,
+):
+    content = run(service.export_csv, road_id or [], start, end)
+    return Response(
+        content,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="northline-observations.csv"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/explanation")
