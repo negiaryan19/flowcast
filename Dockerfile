@@ -16,8 +16,14 @@ COPY api ./api
 COPY config ./config
 COPY db ./db
 COPY ml ./ml
+COPY scripts/install_model_bundle.py ./scripts/install_model_bundle.py
 
-RUN python -m ml.train && rm -rf /app/data /app/reports
+ARG FLOWCAST_MODEL_BUNDLE_URL=https://github.com/negiaryan19/flowcast/releases/download/models-v0.5.0/flowcast-models-v0.5.0.clean.tar.gz
+ARG FLOWCAST_MODEL_BUNDLE_SHA256=0233075ad6ffd0e16d897400bb17caa85e9e9dc20ffe86972b3cdcb31cb37422
+RUN python scripts/install_model_bundle.py \
+      --url "${FLOWCAST_MODEL_BUNDLE_URL}" \
+      --sha256 "${FLOWCAST_MODEL_BUNDLE_SHA256}" \
+      --destination /app
 
 RUN useradd --create-home --uid 10001 flowcast \
     && install -d -o flowcast -g flowcast /app/state

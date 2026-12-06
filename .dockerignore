@@ -12,3 +12,5 @@
 !ml/*.py
 !ml/northline/
 !ml/northline/*.py
+!scripts/
+!scripts/install_model_bundle.py
