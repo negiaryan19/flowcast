@@ -832,3 +832,143 @@ def test_weather_scenario_recomputes_derived_interactions_and_csv_sanitization()
 
     safe = service.sanitize_csv_frame(pd.DataFrame({"road_name": ["=SUM(A1)", "Normal"]}))
     assert safe["road_name"].tolist() == ["'=SUM(A1)", "Normal"]
+
+
+def test_phase3_estimators_convergence_and_sequence_batch_loader(northline_source, tmp_path):
+    import importlib.util
+    import warnings
+
+    from sklearn.exceptions import ConvergenceWarning
+
+    from ml.northline import service
+    from ml.northline.estimators import (
+        OrdinalClassifier,
+        UndersampledBaggingClassifier,
+        VCBinnedClassifier,
+    )
+    from ml.northline.features import fit_causal_features
+    from ml.northline.train import candidates, preprocess
+
+    data, _, _ = prepare(northline_source)
+    frame, features = fit_causal_features(data, 30)
+    assert {
+        "lastweek_vc_ramp",
+        "expected_vc_from_week_ramp",
+        "diurnal_vc_avg",
+        "diurnal_expected_avg_ramp",
+        "speed_vc_ratio",
+        "severe_vc_lag0",
+        "rainfall_mean_4",
+        "visibility_min_4",
+        "vc_x_rainfall",
+    } <= set(features)
+
+    row = pd.DataFrame(
+        [
+            {
+                "rainfall": 0.0,
+                "visibility": 5000.0,
+                "temperature": 21.0,
+                "weather_condition": "clear",
+                "rain_flag": 0.0,
+                "low_visibility": 0.0,
+                "volume_capacity_ratio": 0.8,
+                "share_hcv": 0.1,
+                "peak_period": 1.0,
+                "rain_x_vc": 0.0,
+                "rain_x_hcv": 0.0,
+                "low_vis_x_peak": 0.0,
+                "vc_x_rainfall": 0.0,
+            }
+        ]
+    )
+    overridden = service._apply_weather_overrides(row, {"rainfall": 4.5})
+    assert overridden.iloc[0]["vc_x_rainfall"] == pytest.approx(3.6)
+
+    parts, _ = split_partitions(frame)
+    tf = preprocess(features)
+    x_tr = tf.fit_transform(frame.loc[parts["train"], features])
+    rng = np.random.default_rng(7)
+    y_cong = rng.choice([0, 1, 2, 3], size=len(x_tr), p=[0.5, 0.25, 0.15, 0.10])
+    y_vc = rng.uniform(0.2, 1.2, size=len(x_tr))
+    y_risk = (rng.random(len(x_tr)) < 0.05).astype(int)
+    if y_risk.sum() < 2:
+        y_risk[:2] = 1
+
+    cand_cong = candidates(True, include_xgboost=False, congestion=True)
+    cand_risk = candidates(True, include_xgboost=False, risk=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        cand_cong["logistic"].fit(x_tr, y_cong)
+        cand_cong["logistic_balanced"].fit(x_tr, y_cong)
+        cand_risk["logistic_balanced"].fit(x_tr, y_risk)
+
+    ord_clf = OrdinalClassifier(max_iter=20).fit(x_tr, y_cong)
+    ord_prob = ord_clf.predict_proba(x_tr[:10])
+    assert ord_prob.shape == (10, 4)
+    np.testing.assert_allclose(ord_prob.sum(axis=1), 1.0, atol=1e-6)
+
+    vc_clf = VCBinnedClassifier(max_iter=20).fit(x_tr, y_cong, vc_target=y_vc)
+    vc_prob = vc_clf.predict_proba(x_tr[:10])
+    assert vc_prob.shape == (10, 4)
+    np.testing.assert_allclose(vc_prob.sum(axis=1), 1.0, atol=1e-6)
+
+    bag_clf = UndersampledBaggingClassifier(n_bags=3, neg_ratio=2, max_iter=15).fit(x_tr, y_risk)
+    bag_prob = bag_clf.predict_proba(x_tr[:10])
+    assert bag_prob.shape == (10, 2)
+    np.testing.assert_allclose(bag_prob.sum(axis=1), 1.0, atol=1e-6)
+
+    if importlib.util.find_spec("torch") is not None:
+        from ml.northline.sequence import train_sequences
+
+        long_times = pd.date_range("2025-01-01", periods=600, freq="30min")
+        long_rows = [
+            {
+                "road_id": road,
+                "road_name": road,
+                "latitude": 28.6,
+                "longitude": 77.2,
+                "weather_station_id": "WS-NORTH",
+                "road_capacity": 1000,
+                "date": str(ts.date()),
+                "time": ts.strftime("%H:%M"),
+                "traffic_volume": 100.0 + (idx % 48) * 10.0,
+                "avg_speed": 45.0,
+                "occupancy": 25.0,
+                "congestion_level": None,
+                "travel_time": 4.0,
+                "accident_count": 0,
+                "vehicle_type_dist": json.dumps({"2W": 0.4, "Car": 0.4, "LCV": 0.1, "HCV": 0.1}),
+            }
+            for road in ("NL001", "NL002")
+            for idx, ts in enumerate(long_times)
+        ]
+        long_dir = tmp_path / "long_src"
+        long_dir.mkdir()
+        pd.DataFrame(long_rows).to_csv(long_dir / "traffic_sensor_log.csv", index=False)
+        w_times = pd.date_range(long_times.min(), long_times.max(), freq="h")
+        pd.DataFrame(
+            {
+                "station_id": "WS-NORTH",
+                "date": w_times.strftime("%d/%m/%Y"),
+                "time": w_times.strftime("%H:%M"),
+                "weather_condition": "clear",
+                "temperature": 22.0,
+                "rainfall": 0.0,
+                "visibility": 5000.0,
+            }
+        ).to_csv(long_dir / "weather_observations.csv", index=False)
+        pd.DataFrame(
+            {
+                "date": pd.date_range(long_times.min().date(), long_times.max().date()).strftime(
+                    "%Y-%m-%d"
+                ),
+                "public_holiday": 0,
+                "event_flag": 0,
+                "roadwork_flag": 0,
+            }
+        ).to_csv(long_dir / "calendar_events.csv", index=False)
+        long_data, _, _ = prepare(long_dir)
+        seq_report = train_sequences(long_data, 30, tmp_path / "seq", epochs=2, lengths=(8,))
+        assert set(seq_report["models"]) == {"lstm", "gru", "bilstm", "multitask_lstm", "tcn"}
+        assert seq_report["models"]["tcn"]["scores"]["test"]["rmse"] >= 0

@@ -5,7 +5,12 @@ import pandas as pd
 
 from ml.northline import HORIZONS_MINUTES
 from ml.northline.config import load_config
-from ml.northline.data import SENSOR_INPUT_COLUMNS, apply_causal_imputation, apply_iqr_bounds
+from ml.northline.data import (
+    SENSOR_INPUT_COLUMNS,
+    apply_causal_imputation,
+    apply_iqr_bounds,
+    fit_iqr_bounds,
+)
 
 TARGETS = ("traffic_volume", "avg_speed", "travel_time", "congestion_level", "accident_risk")
 
@@ -168,6 +173,22 @@ def build_features(
         result[column] = joined[column].to_numpy()
         features.append(column)
     result["weather_available_time"] = joined.weather_available_time.to_numpy()
+    res_group = result.groupby("road_id", sort=False)
+    result["rainfall_mean_4"] = res_group["rainfall"].transform(
+        lambda values: values.rolling(4, min_periods=1).mean()
+    )
+    result["visibility_min_4"] = res_group["visibility"].transform(
+        lambda values: values.rolling(4, min_periods=1).min()
+    )
+    result["vc_x_rainfall"] = result["volume_capacity_ratio"] * result["rainfall"].fillna(0.0)
+    result["speed_vc_ratio"] = result["avg_speed_lag_0"] / result[
+        "volume_capacity_ratio"
+    ].clip(lower=0.05)
+    result["severe_vc_lag0"] = (
+        result["volume_capacity_ratio"].ge(1.0).astype(float).where(
+            result["volume_capacity_ratio"].notna()
+        )
+    )
     result["rain_flag"] = result.rainfall.gt(0).astype(float).where(result.rainfall.notna())
     result["low_visibility"] = (
         result.visibility.lt(1000).astype(float).where(result.visibility.notna())
@@ -182,6 +203,11 @@ def build_features(
     result["rain_x_hcv"] = result["rain_flag"] * result["share_hcv"]
     result["capacity_headroom"] = sensor_data.road_capacity / 2 - sensor_data.traffic_volume
     features += [
+        "rainfall_mean_4",
+        "visibility_min_4",
+        "vc_x_rainfall",
+        "speed_vc_ratio",
+        "severe_vc_lag0",
         "rain_flag",
         "low_visibility",
         "weekend",
@@ -194,15 +220,16 @@ def build_features(
         "rain_x_hcv",
         "capacity_headroom",
     ]
+    calendar = {}
     for period, values in (
         (24, result.target_time.dt.hour + result.target_time.dt.minute / 60),
         (7, result.target_time.dt.dayofweek),
     ):
         for operation, function in (("sin", np.sin), ("cos", np.cos)):
             name = f"calendar_{period}_{operation}"
-            result[name] = function(2 * np.pi * values / period)
+            calendar[name] = function(2 * np.pi * values / period)
             features.append(name)
-    result = result.copy()
+    result = pd.concat([result.copy(), pd.DataFrame(calendar, index=result.index)], axis=1)
     steps = horizon_minutes // 30 + 1
     if 48 - steps < 1:
         raise ValueError("Target-aligned diurnal lag requires at least 1 step of lookback")
@@ -216,11 +243,21 @@ def build_features(
             "target_lastweek_speed": sensor_group["avg_speed"].shift(336 - steps),
             "target_lastweek_vc": vc_group.shift(336 - steps),
             "diurnal_vc_ramp": vc_group.shift(48 - steps) - vc_group.shift(48),
+            "lastweek_vc_ramp": vc_group.shift(336 - steps) - vc_group.shift(336),
         },
         index=result.index,
     )
     diurnal["expected_vc_from_ramp"] = (
         result["volume_capacity_ratio"] + diurnal["diurnal_vc_ramp"]
+    )
+    diurnal["expected_vc_from_week_ramp"] = (
+        result["volume_capacity_ratio"] + diurnal["lastweek_vc_ramp"]
+    )
+    diurnal["diurnal_vc_avg"] = 0.5 * (
+        diurnal["target_yesterday_vc"] + diurnal["target_lastweek_vc"]
+    )
+    diurnal["diurnal_expected_avg_ramp"] = 0.5 * (
+        diurnal["expected_vc_from_ramp"] + diurnal["expected_vc_from_week_ramp"]
     )
     result = pd.concat([result, diurnal], axis=1)
     features += list(diurnal.columns)
@@ -240,6 +277,21 @@ def build_features(
             seasonal = seasonal.gt(0).astype(float).where(seasonal.notna())
         result[f"seasonal_{column}"] = seasonal
     return result, features
+
+
+def fit_causal_features(observations: pd.DataFrame, horizon_minutes: int):
+    """Build causal features using config-driven cleaning fitted strictly on training dates."""
+    clean_cfg = load_config()["cleaning"]
+    iqr_bounds = None
+    if clean_cfg["outlier_capping"]["iqr_cap_features"]:
+        prelim, _ = build_features(observations, horizon_minutes)
+        prelim_parts, _ = split_partitions(prelim)
+        train_end = prelim.loc[prelim_parts["train"], "issue_time"].max()
+        iqr_bounds = fit_iqr_bounds(
+            observations.loc[pd.to_datetime(observations.timestamp).lt(train_end)],
+            multiplier=float(clean_cfg["iqr_multiplier"]),
+        )
+    return build_features(observations, horizon_minutes, iqr_bounds=iqr_bounds)
 
 
 def split_partitions(frame: pd.DataFrame):

@@ -41,9 +41,12 @@ from ml.northline.data import CLASSES
 from ml.northline.estimators import (
     CalibratedLinearSVC,
     LinearGradientDescent,
+    OrdinalClassifier,
     PlattRiskCalibrator,
+    UndersampledBaggingClassifier,
+    VCBinnedClassifier,
 )
-from ml.northline.features import TARGETS, build_features, split_partitions
+from ml.northline.features import TARGETS, fit_causal_features, split_partitions
 from ml.northline.tuning import purged_folds, tune
 
 
@@ -134,7 +137,7 @@ def fit_class_multipliers(y, probabilities):
     weights = np.ones(proba.shape[1], dtype=float)
     baseline = float(f1_score(y, np.argmax(proba, axis=1), average="macro", zero_division=0))
     best = baseline
-    grid = np.linspace(0.5, 2.0, 31)
+    grid = np.linspace(0.75, 1.35, 13)
     for _ in range(2):
         improved = False
         for idx in labels:
@@ -159,7 +162,7 @@ def fit_class_multipliers(y, probabilities):
                 weights[idx] = 1.0
         if not improved:
             break
-    if best <= baseline + 1e-6:
+    if best <= baseline + 0.004:
         weights = np.ones(proba.shape[1], dtype=float)
         best = baseline
     return [round(float(w), 4) for w in weights], baseline, best
@@ -168,7 +171,7 @@ def fit_class_multipliers(y, probabilities):
 def candidates(classification, include_xgboost=True, congestion=False, risk=False):
     if classification:
         models = {
-            "logistic": LogisticRegression(max_iter=400),
+            "logistic": LogisticRegression(max_iter=2000, tol=1e-3),
             "decision_tree": DecisionTreeClassifier(
                 max_depth=10, min_samples_leaf=20, random_state=42
             ),
@@ -176,7 +179,7 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
                 n_estimators=40, max_depth=12, min_samples_leaf=15, n_jobs=4, random_state=42
             ),
             "gradient_boosting": HistGradientBoostingClassifier(
-                max_iter=140 if congestion else 60, random_state=42
+                max_iter=180 if congestion else 60, random_state=42
             ),
             "linear_svm": LinearSVC(dual=False, max_iter=1500, tol=1e-3, random_state=42),
         }
@@ -184,7 +187,7 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
             models.update(
                 {
                     "logistic_balanced": LogisticRegression(
-                        max_iter=400, class_weight="balanced"
+                        max_iter=2000, tol=1e-3, class_weight="balanced"
                     ),
                     "random_forest_balanced": RandomForestClassifier(
                         n_estimators=50,
@@ -195,7 +198,7 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
                         random_state=42,
                     ),
                     "gradient_boosting_balanced": HistGradientBoostingClassifier(
-                        max_iter=80 if risk else 140,
+                        max_iter=80 if risk else 180,
                         max_depth=3 if risk else None,
                         min_samples_leaf=80 if risk else 20,
                         l2_regularization=20.0 if risk else 0.0,
@@ -204,10 +207,14 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
                     ),
                 }
             )
+        if congestion:
+            models["ordinal_gradient_boosting"] = OrdinalClassifier()
+            models["vc_gradient_boosting"] = VCBinnedClassifier(use_xgboost=False)
         if risk:
             models["linear_svm_calibrated"] = CalibratedLinearSVC(
-                C=0.01, class_weight="balanced", max_iter=1200, random_state=42
+                C=0.01, class_weight="balanced", max_iter=2000, random_state=42
             )
+            models["balanced_bagging"] = UndersampledBaggingClassifier()
     else:
         models = {
             "linear": LinearRegression(),
@@ -223,18 +230,20 @@ def candidates(classification, include_xgboost=True, congestion=False, risk=Fals
                 n_jobs=4,
                 random_state=42,
             ),
-            "gradient_boosting": HistGradientBoostingRegressor(max_iter=60, random_state=42),
+            "gradient_boosting": HistGradientBoostingRegressor(max_iter=120, random_state=42),
         }
     if include_xgboost:
         from xgboost import XGBClassifier, XGBRegressor
 
         constructor = XGBClassifier if classification else XGBRegressor
         models["xgboost"] = constructor(n_estimators=60, max_depth=5, n_jobs=4, random_state=42)
+        if congestion and classification:
+            models["vc_xgboost"] = VCBinnedClassifier(use_xgboost=True)
     return models
 
 
 def train_horizon(observations, horizon, output, targets=TARGETS):
-    frame, columns = build_features(observations, horizon)
+    frame, columns = fit_causal_features(observations, horizon)
     partitions, boundaries = split_partitions(frame)
     eval_path = output / "evaluation.json"
     pred_path = output / "test_predictions.csv"
@@ -260,6 +269,9 @@ def train_horizon(observations, horizon, output, targets=TARGETS):
         if target == "congestion_level":
             mapping = {name: index for index, name in enumerate(CLASSES)}
             y, persistence, seasonal = [value.map(mapping) for value in (y, persistence, seasonal)]
+            vc_targets = frame["target_traffic_volume"] / (frame["road_capacity"] / 2.0)
+        else:
+            vc_targets = None
         # Same eligible cohorts for every candidate and both baselines.
         eligible = y.notna() & persistence.notna() & seasonal.notna()
         selected = {
@@ -301,8 +313,17 @@ def train_horizon(observations, horizon, output, targets=TARGETS):
             started = time.perf_counter()
             cv_report = []
             if model is not None:
-                model, cv_report = tune(model, name, fold_data, y, classification, risk)
-                model.fit(x["train"], labels["train"])
+                model, cv_report = tune(
+                    model, name, fold_data, y, classification, risk, vc_targets=vc_targets
+                )
+                if vc_targets is not None and name in ("vc_gradient_boosting", "vc_xgboost"):
+                    model.fit(
+                        x["train"],
+                        labels["train"],
+                        vc_target=vc_targets.loc[selected["train"]].to_numpy(dtype=float),
+                    )
+                else:
+                    model.fit(x["train"], labels["train"])
                 fitted[name] = model
             scores = {}
             for partition in ("validation", "test"):
