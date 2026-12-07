@@ -127,22 +127,85 @@ test("Northline keeps selection context and handles unavailable models", async (
 test("Northline shows local-reproduction guidance cleanly when summary returns 503", async ({
   page,
 }) => {
-  await page.route("**/api/v1/northline/summary", (route) =>
-    route.fulfill({
-      status: 503,
-      json: { detail: "Northline data/models are not prepared locally yet" },
-    }),
-  );
-  await page.goto("/");
+  let summaryCalls = 0;
+  let extraCalls = 0;
+  let allowSummary = false;
+  await page.route("**/api/v1/northline/summary", (route) => {
+    summaryCalls += 1;
+    if (!allowSummary) {
+      return route.fulfill({
+        status: 503,
+        json: { detail: "Northline data/models are not prepared locally yet" },
+      });
+    }
+    return route.fulfill({
+      json: {
+        segments: [{ road_id: "NL-001", road_name: "First road" }],
+        quality: { missing_windows: 0, duplicates_removed: 0 },
+      },
+    });
+  });
+  await page.route("**/api/v1/northline/history?**", (route) => {
+    extraCalls += 1;
+    return route.fulfill({ json: [] });
+  });
+  await page.route("**/api/v1/northline/forecast?**", (route) => {
+    extraCalls += 1;
+    return route.fulfill({
+      json: {
+        identity: {
+          road_id: "NL-001",
+          horizon_minutes: 30,
+          issue_time: "2025-05-20T08:00:00",
+          target_time: "2025-05-20T08:30:00",
+        },
+        targets: {
+          traffic_volume: {
+            forecast: 120,
+            observed: 118,
+            units: "vehicles/30 minutes",
+            model: "xgboost",
+            model_version: "northline-1-h30",
+            prediction_intervals: { "0.9": [90, 150] },
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/northline");
   await page.getByRole("button", { name: "Explore demo workspace" }).click();
-  await page
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("button", { name: "Northline corridor", exact: true })
-    .click();
   const panel = page.getByRole("region", { name: "Northline corridor" });
   await expect(panel.getByRole("alert")).toContainText(
     "reproduce_northline.py",
   );
+  expect(summaryCalls).toBe(1);
+  expect(extraCalls).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  allowSummary = true;
+  await panel.getByRole("button", { name: "Retry availability" }).click();
+  await expect(panel.getByText("xgboost · northline-1-h30")).toBeVisible();
+  await panel
+    .getByText("Recent recorded observations (latest 48 windows)", {
+      exact: true,
+    })
+    .click();
+  await expect(
+    panel.getByText("No recorded observations available for this segment."),
+  ).toBeVisible();
+  for (const [width, height] of [
+    [390, 844],
+    [768, 1024],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+  }
 });
 
 test("Northline analytics, confidence, weather and exports stay in replay context", async ({

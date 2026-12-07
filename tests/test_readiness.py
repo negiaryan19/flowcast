@@ -175,3 +175,59 @@ def test_production_configuration_fails_closed_until_secure(monkeypatch):
     monkeypatch.delenv("FLOWCAST_AUTH_RATE_LIMIT")
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/test?sslmode=disable")
     assert any("TLS" in issue for issue in production_issues())
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/test?sslmode=require")
+    monkeypatch.setenv("FLOWCAST_TRUSTED_PROXIES", "*")
+    assert any("FLOWCAST_TRUSTED_PROXIES" in issue for issue in production_issues())
+    monkeypatch.setenv("FLOWCAST_TRUSTED_PROXIES", "10.0.0.0/8")
+    monkeypatch.setenv("FLOWCAST_COOKIE_SAMESITE", "invalid")
+    assert any("FLOWCAST_COOKIE_SAMESITE" in issue for issue in production_issues())
+
+
+def test_client_identifier_ignores_spoofed_headers_and_peels_trusted_proxies(monkeypatch):
+    from starlette.requests import Request
+
+    def make_request(peer: str, xff: str | None = None) -> Request:
+        headers = []
+        if xff is not None:
+            headers.append((b"x-forwarded-for", xff.encode("latin-1")))
+        return Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/api/v1/auth/login",
+                "headers": headers,
+                "client": (peer, 12345),
+            }
+        )
+
+    monkeypatch.delenv("FLOWCAST_TRUSTED_PROXIES", raising=False)
+    assert (
+        rate_limit.client_identifier(make_request("198.51.100.7", "203.0.113.1"))
+        == "198.51.100.7"
+    )
+
+    monkeypatch.setenv("FLOWCAST_TRUSTED_PROXIES", "10.0.0.0/8, 127.0.0.1/32")
+    # Untrusted peer cannot spoof X-Forwarded-For even when trusted proxies are configured.
+    assert (
+        rate_limit.client_identifier(make_request("198.51.100.7", "203.0.113.1"))
+        == "198.51.100.7"
+    )
+    # Trusted proxy strips right-to-left proxy hops and ignores left-side attacker spoof.
+    assert (
+        rate_limit.client_identifier(
+            make_request("10.0.0.5", "1.2.3.4, 203.0.113.9, 10.0.0.2")
+        )
+        == "203.0.113.9"
+    )
+    # Malformed forwarded hop fails safe to immediate peer instead of trusting garbage keys.
+    assert rate_limit.client_identifier(make_request("10.0.0.5", "not-an-ip")) == "10.0.0.5"
+
+    # End-to-end auth mutation limiter isolates spoofed vs trusted proxy hops.
+    limiter = AttemptLimiter(limit=1, window=60, backend=auth.auth_store.backend, scope="proxy")
+    monkeypatch.setattr(auth, "attempt_limiter", limiter)
+    auth.auth_store.backend.migrate()
+    auth.prepare_mutation(make_request("198.51.100.77", "203.0.113.10"))
+    with pytest.raises(HTTPException) as blocked:
+        auth.prepare_mutation(make_request("198.51.100.77", "203.0.113.11"))
+    assert blocked.value.status_code == 429
+    auth.prepare_mutation(make_request("10.0.0.5", "1.1.1.1, 203.0.113.20, 10.0.0.2"))

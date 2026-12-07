@@ -46,14 +46,10 @@ sequence test score uses the same eligible cohort as the classical volume benchm
 
 ## Measured results
 
-Volume MAPE is 9.92–10.65%, meeting the PRD's 12% goal. Congestion macro-F1 is 0.755–0.765 against
-the 0.80 target. Accident-risk ROC-AUC is 0.551–0.591 against the 0.75 target; its 0.85% base rate
-makes positive-class performance especially limited. Sequence models beat the classical champion
-at 30 and 60 minutes, but remain behind at 90 and 120 minutes. These gaps remain visible in the
-product and report.
+Volume MAPE is **9.56–10.52%**, meeting the PRD's 12% goal across all four horizons. Congestion macro-F1 improved to **0.759–0.769** (`ordinal_gradient_boosting`, `0.772` raw at +30m) against the 0.80 target. Accident-risk ROC-AUC is **0.543–0.597** against the 0.75 target (`balanced_bagging` achieves `0.0230` PR-AUC at +30m, while a same-timestamp oracle check bounds the ~0.9% base-rate signal around `~0.60–0.64`). After fixing segment-sorted DataLoader shuffling and adding `AdamW` with vectorized batch sampling, **all 20/20 deep sequence runs (`LSTM`, `GRU`, `BiLSTM`, `MultiTaskLSTM`, `TCN` across +30 to +120m) beat the classical champions (`56.83–59.05` RMSE vs `59.94–63.77`)**. Remaining congestion/risk gaps stay visible in the product and report.
 
 Independent calibration supplies 80/90/95% regression prediction intervals. Volume's empirical 90%
-coverage is 88.52–88.94%; intervals are slightly under-covered. Detailed subgroup errors, residual
+coverage is **88.74–89.48%**. Detailed subgroup errors, residual
 plots, confusion matrices and risk operating points are in
 [NORTHLINE_ERROR_ANALYSIS.md](NORTHLINE_ERROR_ANALYSIS.md).
 

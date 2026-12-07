@@ -5,6 +5,10 @@ services:
     plan: free
     healthCheckPath: /health/ready
     envVars:
+      - key: FLOWCAST_ENV
+        value: production
+      - key: FLOWCAST_AUTO_MIGRATE
+        value: "false"
       - key: FLOWCAST_MODEL_PATH
         value: artifacts/traffic_volume_1h.joblib
       - key: FLOWCAST_COOKIE_SECURE

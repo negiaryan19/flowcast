@@ -32,7 +32,7 @@ def purged_folds(frame, train_indices):
     return folds
 
 
-def tune(model, name, folds, labels, classification, risk):
+def tune(model, name, folds, labels, classification, risk, vc_targets=None):
     options = [{}]
     if name in ("random_forest", "random_forest_balanced", "decision_tree", "xgboost"):
         if name == "xgboost" and risk:
@@ -43,12 +43,24 @@ def tune(model, name, folds, labels, classification, risk):
                     "learning_rate": 0.03,
                     "subsample": 0.8,
                     "colsample_bytree": 0.8,
+                    "reg_lambda": 25.0,
+                },
+            ]
+        elif name == "xgboost":
+            options += [
+                {"max_depth": 3},
+                {
+                    "n_estimators": 140,
+                    "max_depth": 5,
+                    "learning_rate": 0.06,
+                    "subsample": 0.85,
+                    "colsample_bytree": 0.8,
                 },
             ]
         else:
-            options += [{"max_depth": 8 if name != "xgboost" else 3}]
+            options += [{"max_depth": 8}]
     elif name in ("logistic", "logistic_balanced", "linear_svm", "linear_svm_calibrated"):
-        options += [{"C": 0.005 if risk else 0.1}]
+        options += [{"C": 0.002 if risk else 0.2}, {"C": 0.005 if risk else 1.0}]
     elif name in ("gradient_boosting", "gradient_boosting_balanced"):
         if risk:
             options += [
@@ -66,6 +78,19 @@ def tune(model, name, folds, labels, classification, risk):
                     "learning_rate": 0.08,
                 },
             ]
+    elif name == "ordinal_gradient_boosting":
+        options += [{"max_leaf_nodes": 31, "learning_rate": 0.05}]
+    elif name in ("vc_gradient_boosting", "vc_xgboost"):
+        options += (
+            [{"max_depth": 4, "n_estimators": 160}]
+            if name == "vc_xgboost"
+            else [{"max_leaf_nodes": 47, "max_iter": 160}]
+        )
+    elif name == "balanced_bagging":
+        options += [
+            {"neg_ratio": 3, "l2_regularization": 20.0},
+            {"neg_ratio": 5, "l2_regularization": 40.0},
+        ]
     elif name == "numpy_gradient_descent":
         options += [{"learning_rate": 0.002}]
     reports = []
@@ -77,7 +102,12 @@ def tune(model, name, folds, labels, classification, risk):
             y_validation = labels.loc[validation_index].to_numpy(
                 dtype=int if classification else float
             )
-            candidate.fit(x_train, y_train)
+            if vc_targets is not None and name in ("vc_gradient_boosting", "vc_xgboost"):
+                candidate.fit(
+                    x_train, y_train, vc_target=vc_targets.loc[train_index].to_numpy(dtype=float)
+                )
+            else:
+                candidate.fit(x_train, y_train)
             if risk and hasattr(candidate, "predict_proba"):
                 score = -roc_auc_score(y_validation, candidate.predict_proba(x_validation)[:, 1])
             elif classification:

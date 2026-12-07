@@ -91,7 +91,7 @@ def test_latest_forecast_and_history(monkeypatch, tmp_path: Path) -> None:
     forecast = client.get("/api/v1/forecast/latest")
     history = client.get("/api/v1/history?limit=1")
 
-    assert health.json()["service_version"] == "0.3.0"
+    assert health.json()["service_version"] == "0.4.0"
     assert health.json()["model_version"] == "test"
     assert health.json()["model_loaded_at"] is not None
     assert forecast.status_code == 200

@@ -95,8 +95,10 @@ function loadPreferences(): Preferences {
   }
 }
 function readView(): View {
-  const hash = location.hash.slice(1);
-  return navigation.some((n) => n.id === hash) ? (hash as View) : "overview";
+  const hash = location.hash.slice(1).toLowerCase();
+  const path = location.pathname.replace(/^\/+|\/+$/g, "").toLowerCase();
+  const slug = hash || path;
+  return navigation.some((n) => n.id === slug) ? (slug as View) : "overview";
 }
 function Sparkline({
   values,
@@ -553,7 +555,12 @@ function Workspace({
               <span>Find a view or action</span>
               <kbd>⌘ K</kbd>
             </button>
-            <span className="beta-tag">V2 · 0.4</span>
+            <span
+              className="beta-tag"
+              title="FlowCast application v0.4.0 · model artifacts versioned separately"
+            >
+              V2 · 0.4.0
+            </span>
             <div className="alert-bell-wrap">
               <button
                 className="icon-button alert-bell-btn"
@@ -1628,9 +1635,10 @@ function Workspace({
                       </div>
                     </dl>
                     <p className="summary-note">
-                      Historical one-corridor evaluation. Live traffic, travel
-                      time, congestion and accident-risk predictions are not
-                      available in this release.
+                      Historical one-corridor UCI benchmark (no live feed).
+                      Separate 25-segment congestion, speed, derived travel
+                      time, and accident-risk analytics live in the Northline
+                      corridor view.
                     </p>
                   </section>
                 </>

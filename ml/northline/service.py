@@ -77,6 +77,15 @@ def _apply_weather_overrides(features: pd.DataFrame, weather: dict | None) -> pd
             pd.to_numeric(updated["rain_flag"], errors="coerce")
             * pd.to_numeric(updated["volume_capacity_ratio"], errors="coerce")
         )
+    if (
+        "vc_x_rainfall" in updated
+        and "rainfall" in updated
+        and "volume_capacity_ratio" in updated
+    ):
+        updated["vc_x_rainfall"] = (
+            pd.to_numeric(updated["rainfall"], errors="coerce").fillna(0.0)
+            * pd.to_numeric(updated["volume_capacity_ratio"], errors="coerce")
+        )
     if "rain_x_hcv" in updated and "rain_flag" in updated and "share_hcv" in updated:
         updated["rain_x_hcv"] = (
             pd.to_numeric(updated["rain_flag"], errors="coerce")

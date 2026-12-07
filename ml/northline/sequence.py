@@ -23,11 +23,21 @@ from sklearn.impute import SimpleImputer  # noqa: E402
 from sklearn.pipeline import make_pipeline  # noqa: E402
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, StandardScaler  # noqa: E402
 from torch import nn  # noqa: E402
-from torch.utils.data import DataLoader, Dataset  # noqa: E402
+from torch.utils.data import (  # noqa: E402
+    BatchSampler,
+    DataLoader,
+    Dataset,
+    RandomSampler,
+    SequentialSampler,
+)
 
 from ml.northline import HORIZONS_MINUTES  # noqa: E402
 from ml.northline.data import CLASSES  # noqa: E402
-from ml.northline.features import build_features, sequence_indices, split_partitions  # noqa: E402
+from ml.northline.features import (  # noqa: E402
+    fit_causal_features,
+    sequence_indices,
+    split_partitions,
+)
 from ml.northline.train import metrics  # noqa: E402
 
 
@@ -48,9 +58,20 @@ def sequence_preprocess(columns):
                     "target_yesterday_vc",
                     "target_lastweek_vc",
                     "expected_vc_from_ramp",
+                    "expected_vc_from_week_ramp",
+                    "diurnal_vc_avg",
+                    "diurnal_expected_avg_ramp",
                 )
             )
-            or c in ("rain_flag", "low_visibility", "weekend", "peak_period", "holiday_peak")
+            or c
+            in (
+                "rain_flag",
+                "low_visibility",
+                "weekend",
+                "peak_period",
+                "holiday_peak",
+                "severe_vc_lag0",
+            )
         )
     ]
     unbounded = [c for c in columns if c not in categorical and c not in bounded]
@@ -94,6 +115,13 @@ class WindowDataset(Dataset):
         return len(self.windows)
 
     def __getitem__(self, index):
+        if isinstance(index, (list, tuple, np.ndarray)):
+            batch_win = self.windows[np.asarray(index)]
+            bx = torch.from_numpy(self.x[batch_win])
+            by = torch.from_numpy(self.y[batch_win[:, -1]])
+            if self.congestion is None:
+                return bx, by
+            return bx, by, torch.from_numpy(self.congestion[batch_win[:, -1]])
         window = self.windows[index]
         if self.congestion is None:
             return self.x[window], self.y[window[-1]]
@@ -268,7 +296,7 @@ def convergence_summary(curve, max_epochs):
 def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs, num_layers=1):
     torch.manual_seed(42)
     network = _build_network(input_size, kind, hidden_size, num_layers)
-    optimizer = torch.optim.Adam(network.parameters(), lr=learning_rate, weight_decay=1e-4)
+    optimizer = torch.optim.AdamW(network.parameters(), lr=learning_rate, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience=1, factor=0.5)
     best_loss, patience, best = float("inf"), 0, None
     curve = []
@@ -316,7 +344,7 @@ def fit_network(loaders, input_size, kind, hidden_size, learning_rate, epochs, n
 def train_sequences(observations, horizon, output, epochs=10, lengths=(12, 24)):
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
-    frame, columns = build_features(observations, horizon)
+    frame, columns = fit_causal_features(observations, horizon)
     partitions, boundaries = split_partitions(frame)
     eligible = (
         frame[["target_traffic_volume", "persistence_traffic_volume", "seasonal_traffic_volume"]]
@@ -340,9 +368,14 @@ def train_sequences(observations, horizon, output, epochs=10, lengths=(12, 24)):
             subset = windows[np.isin(windows[:, -1], index)]
             if not np.array_equal(np.sort(subset[:, -1]), np.sort(index)):
                 raise ValueError("Sequence cohort differs from classical cohort")
-            len_loaders[name] = DataLoader(
-                WindowDataset(x, y, subset, congestion=cong_y), batch_size=512, shuffle=False
-            )
+            dataset = WindowDataset(x, y, subset, congestion=cong_y)
+            if name == "train":
+                generator = torch.Generator().manual_seed(42)
+                base_sampler = RandomSampler(dataset, generator=generator)
+            else:
+                base_sampler = SequentialSampler(dataset)
+            batch_sampler = BatchSampler(base_sampler, batch_size=512, drop_last=False)
+            len_loaders[name] = DataLoader(dataset, sampler=batch_sampler, batch_size=None)
         loaders_by_len[seq_len] = len_loaders
     output.mkdir(parents=True, exist_ok=True)
     results = {
@@ -355,7 +388,7 @@ def train_sequences(observations, horizon, output, epochs=10, lengths=(12, 24)):
     }
     trial_grid = [
         (lengths[0], 48, 1, 0.0025),
-        (lengths[-1], 48, 2, 0.0015),
+        (lengths[-1], 64, 2, 0.0015),
     ]
     for kind in ("lstm", "gru", "bilstm", "multitask_lstm", "tcn"):
         trials = []

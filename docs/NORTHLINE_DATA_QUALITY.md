@@ -59,12 +59,12 @@ Evaluated strictly on chronological `validation` (`h=30m`, `targets_imputed=Fals
 
 | Variant | Ffill | IQR Cap | Imputed | Capped | Val MAE | Val RMSE | Val R² |
 |---|---:|---|---:|---:|---:|---:|---:|
-| `raw_missing_indicators` | 0 | No | 0 | 0 | 42.84 | 63.30 | 0.9484 |
-| `causal_ffill_gap2` | 2 | No | 31,675 | 0 | 43.30 | 63.45 | 0.9482 |
-| `iqr_capped_features` | 0 | Yes | 0 | 18,545 | 42.69 | 62.58 | 0.9496 |
-| `causal_ffill_gap2_and_iqr_cap` | 2 | Yes | 31,675 | 18,545 | 43.60 | 64.24 | 0.9469 |
+| `raw_missing_indicators` | 0 | No | 0 | 0 | 42.67 | 62.95 | 0.9490 |
+| `causal_ffill_gap2` | 2 | No | 31,675 | 0 | 43.33 | 63.41 | 0.9482 |
+| `iqr_capped_features` | 0 | Yes | 0 | 18,545 | 42.95 | 63.41 | 0.9482 |
+| `causal_ffill_gap2_and_iqr_cap` | 2 | Yes | 31,675 | 18,545 | 43.12 | 63.35 | 0.9483 |
 
-- **Validation-lowest RMSE variant**: `iqr_capped_features`.
+- **Validation-lowest RMSE variant**: `raw_missing_indicators`.
 
 ## 6. Alignment Rules & Unresolved Limitations
 

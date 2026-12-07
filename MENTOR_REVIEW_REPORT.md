@@ -1,12 +1,12 @@
 # FlowCast internship mentor review
 
-Core evaluation was verified locally on 2–3 December 2026 and readiness was refreshed on 7 December 2026 (Asia/Kolkata). Readiness PR [#22](https://github.com/negiaryan19/flowcast/pull/22) was merged after all GitHub checks passed. The five UCI artifacts are version **0.5.0-h1 / h3 / h6 / h12 / h24**; the separate Northline artifacts are versioned **northline-1-h30 / h60 / h90 / h120**. The public UCI demo is deployed on Vercel with a Render/PostgreSQL API, and the follow-up readiness branch is `codex/deploy-model-bundle`.
+Core evaluation was verified locally on 2–3 December 2026 and final production stabilization was completed on 7 December 2026 (Asia/Kolkata) on branch `fix/production-stabilization` (synced to `origin/main` `3b48058`). The application version is aligned at `0.4.0`; the five UCI artifacts remain **0.5.0-h1 / h3 / h6 / h12 / h24**; and the separate Northline artifacts remain **northline-1-h30 / h60 / h90 / h120**. Render serves the live `main` UCI API (`0.5.0` models + PostgreSQL ready, `FLOWCAST_ENV=production` added on branch), whereas Vercel `dpl_Aqc9nJ8t3HKqowNoYJsukyk4mUVp` still awaits redeploy/sync.
 
 ## Submission scope
 
 FlowCast forecasts **hourly traffic volume, in vehicles/hour**, at the historical I-94 westbound ATR 301 corridor near Minneapolis–St Paul. It uses the UCI Metro Interstate Traffic Volume dataset from **2 October 2012 to 30 September 2018**. The UI is a historical replay, and animated 3D vehicles are simulated representations of volume. Road colors and vehicle positions are not live measured congestion or GPS traces.
 
-The existing FastAPI, React, MapLibre, account storage and model-artifact architecture are retained. A separate supplied Northline assignment dataset adds 25 road segments, 30/60/90/120-minute forecasts, recorded congestion labels, supplied derived travel time and rare-event accident-risk labels. This extension is evaluated separately from UCI and is not evidence of live or citywide performance. Its volume accuracy target is met; its congestion, accident-risk and sequence-superiority targets remain unmet.
+The existing FastAPI, React, MapLibre, account storage and model-artifact architecture are retained. A separate supplied Northline assignment dataset adds 25 road segments, 30/60/90/120-minute forecasts, recorded congestion labels, supplied derived travel time and rare-event accident-risk labels. This extension is evaluated separately from UCI and is not evidence of live or citywide performance. Its volume accuracy (`9.56%–10.52%` MAPE <= `12%`) and all-horizon sequence superiority (`20/20` deep sequence runs beating classical RMSE) are met; its congestion (`0.759–0.769 < 0.80`) and accident-risk (`0.543–0.597 < 0.75`) targets remain unmet due to dataset/noise bounds.
 
 ## What already worked and what changed
 
@@ -19,7 +19,7 @@ The existing FastAPI, React, MapLibre, account storage and model-artifact archit
 | Anomalies/alerts | Isolation Forest, rolling statistics, thresholds | Fit normalization on training data; attach observation timestamps/method/scores; distinguish observed anomalies from issued forecasts |
 | Monitoring | Retrospective test diagnostics and drift | Add an as-of replay window with available observations only, counts, pending labels and an insufficient-data state |
 | Weather scenarios | Numeric overrides, local persistence, rename/delete/export | Preserve forecast identity; change only weather; use measured training ranges; verify cross-account isolation; invalidate stale input results |
-| Verification | Existing backend and browser coverage | 193 backend checks collected (189 local passes + 1 opt-in Northline artifact check + 3 PostgreSQL checks), all 12 Streamlit views, 22 browser workflows, `npm audit`, Ruff/format/typecheck/build and passing GitHub CI |
+| Verification | Existing backend and browser coverage | 202 backend checks collected (199 non-PostgreSQL local passes + 3 PostgreSQL checks enforced in Postgres 17 CI), all 12 Streamlit views, 23 browser workflows (`69/69` across Chrome/Firefox/WebKit including real Northline), `npm audit` (0 high/critical), Ruff/Prettier/typecheck/build and upgraded GitHub CI (`containers` + `uv.lock`) |
 
 ## Held-out evaluation
 
@@ -53,16 +53,12 @@ held-out results are:
 
 | Horizon | Volume champion | MAE (veh/30 min) | RMSE | MAPE | Test samples |
 | --- | --- | ---: | ---: | ---: | ---: |
-| +30m | XGBoost | 42.41 | 62.12 | 9.92% | 15,476 |
-| +60m | HistGradientBoosting | 42.76 | 62.96 | 10.04% | 15,460 |
-| +90m | XGBoost | 43.67 | 63.24 | 10.31% | 15,420 |
-| +120m | HistGradientBoosting | 44.75 | 65.08 | 10.65% | 15,395 |
+| +30m | HistGradientBoosting | 40.98 | 59.94 | 9.56% | 15,476 |
+| +60m | HistGradientBoosting | 42.81 | 62.04 | 10.19% | 15,460 |
+| +90m | HistGradientBoosting | 42.26 | 61.20 | 10.01% | 15,420 |
+| +120m | HistGradientBoosting | 44.07 | 63.77 | 10.52% | 15,395 |
 
-Volume meets the 12% MAPE target. Congestion macro-F1 is 0.755–0.765 versus the 0.80 target,
-and accident-risk ROC-AUC is 0.551–0.591 versus the 0.75 target. Sequence models narrowly beat
-the tabular champions at 30 and 60 minutes, but not at 90 and 120 minutes, so the all-horizon
-sequence-superiority goal is unmet. Supplied travel time is a derived label rather than independent GPS
-ground truth. Full target/model tables are in [the Northline model cards](docs/NORTHLINE_MODEL_CARDS.md).
+Volume meets the 12% MAPE target across every horizon. Ordinal `HistGradientBoosting` wins congestion across all four horizons with macro-F1 `0.759–0.769` (`0.772` raw at +30m) versus the `0.80` target, and accident-risk ROC-AUC is `0.543–0.597` versus the `0.75` target (`0.85%–0.91%` positive base rate caps oracle ROC-AUC at `~0.60–0.64`). After Phase 3 causal feature upgrades and deterministic batch-shuffled training, **all `20/20` PyTorch sequence runs (`LSTM`, `GRU`, `BiLSTM`, `MultiTaskLSTM`, `TCN`) beat the classical champions across all four horizons (`56.83–59.05` test RMSE vs `59.94–63.77` classical)**. Supplied travel time is a derived label rather than independent GPS ground truth. Full target/model tables are in [the Northline model cards](docs/NORTHLINE_MODEL_CARDS.md).
 
 ## Evaluation integrity and uncertainty
 
@@ -103,7 +99,7 @@ npm run build
 npm run test:e2e
 ```
 
-The complete local run collected **193 backend tests**: **189 passed** with one opt-in Northline real-artifact check and the three disposable-PostgreSQL checks skipped in the default run. The Northline check passed separately with `FLOWCAST_VERIFY_NORTHLINE=true`, and the PostgreSQL checks passed in GitHub CI. Playwright passed **22 workflows** with one opt-in real-Northline workflow skipped in the default isolated run, and Streamlit `AppTest` rendered all **12 views**. Ruff, Prettier, `npm audit`, TypeScript, the Vite configuration test and production build passed. Docker packaging was reviewed, but a fresh local container build remains unverified because Docker Desktop was stopped.
+The complete local run collected **202 backend tests**: **199** non-PostgreSQL tests passed with `FLOWCAST_VERIFY_ARTIFACTS=true` and `FLOWCAST_VERIFY_NORTHLINE=true` while the three disposable-PostgreSQL checks require `FLOWCAST_TEST_DATABASE_URL` (enforced non-skipped in Postgres 17 CI). Cross-browser Playwright passed **69/69** runs across Chrome, Firefox, and WebKit (all 23 workflows including real-artifact Northline replay), and Streamlit `AppTest` rendered all **12 views**. `npm audit --audit-level=high` reported **0 vulnerabilities**, and Ruff, Prettier, TypeScript, Vite config test, `uv lock --check`, and production build passed. CI defines Docker `containers` smoke checks; local Docker builds were skipped because Docker Desktop was stopped.
 
 Pinning `httpx2==2.17.1` resolves Starlette's `TestClient` `httpx` deprecation warning; one upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` remains unmasked, and Vite reports an expected lazy `MapLibre` chunk size advisory (`TrafficMap` chunk about `298 kB` gzip). Neither indicates a functional failure.
 
