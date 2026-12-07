@@ -10,7 +10,7 @@ docker compose up --build
 
 The dashboard is served at `http://localhost:5173` and the API at `http://localhost:8000`.
 
-Root `.dockerignore` excludes local `artifacts/`, `data/`, `reports/`, and `.env`, while the root `Dockerfile` runs `python -m ml.train` inside the build so clean remote Docker and Render deployments (`render.yaml`) work without pre-built host binaries. The container runs as non-root `flowcast`, checks `/health/ready`, and listens on `${PORT:-8000}`.
+Root `.dockerignore` allowlists only runtime source, `config/`, `db/`, and `scripts/install_model_bundle.py` (excluding local `artifacts/`, `data/`, `reports/`, `docs/`, and `.env`), while the root `Dockerfile` downloads and SHA-256-verifies the UCI V2 model bundle (`scripts/install_model_bundle.py`, release `models-v0.5.0`) so clean remote Docker and Render deployments (`render.yaml`) build quickly without pre-built host binaries or training inside container builds. Northline assignment datasets and artifacts are not bundled into the public cloud container, so `/api/v1/northline/*` routes fail closed with HTTP `503` in hosted builds while UCI V2 forecasting runs live. The container runs as non-root `flowcast`, checks `/health/ready`, and listens on `${PORT:-8000}`.
 
 ## Vercel Frontend + Hosted API Deployment
 

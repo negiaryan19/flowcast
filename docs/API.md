@@ -60,9 +60,9 @@ Another user's ID is not readable, renameable or deletable. Legacy rows without 
 
 Eleven read-only tools: forecast, historical traffic, observed statistics, model comparison, sensitivity explanation, anomalies, period comparison, weather simulation, model health, saved scenarios and alerts. Tools inherit the server-selected context; the provider cannot specify a user ID. Saved scenarios retain their own original context.
 
-The first provider round requires function calling; every accepted data answer requires successful backend evidence with matching context. Typed arguments are bounded, missing evidence/tool failures/context conflicts cannot become plausible success messages, and the server renders factual text from tool results rather than displaying unrestricted provider prose. Maximum four rounds/eight tool calls per answer; local per-client throttling is 12 chat requests/minute (not a distributed limiter).
+The first provider round requires function calling; every accepted data answer requires successful backend evidence with matching context. Typed arguments are bounded, missing evidence/tool failures/context conflicts cannot become plausible success messages, and the server renders factual text from tool results rather than displaying unrestricted provider prose. Maximum four rounds/eight tool calls per answer; per-client throttling is 12 chat requests/minute backed by atomic database `rate_limits` storage (`AttemptLimiter`).
 
-Missing key or unavailable provider/evidence returns 503. Stale client issue/model identity returns 409. Rate limiting returns 429. Dashboard forecasting does not depend on Copilot. Real provider execution is unverified; tests mock transport.
+Missing key or unavailable provider/evidence returns 503. Stale client issue/model identity returns 409. Rate limiting returns 429. Dashboard forecasting does not depend on Copilot. The hosted provider request currently returns HTTP 403 for the configured key; tests cover successful grounded transport and sanitized provider failures.
 
 ## Authentication
 
@@ -71,13 +71,13 @@ Missing key or unavailable provider/evidence returns 503. Stale client issue/mod
 - `GET /api/v1/auth/me`: `{user: ...}` or `{user: null}`.
 - `POST /api/v1/auth/logout`: removes session and clears cookie.
 
-SQLite local persistence and ownership are verified. Production PostgreSQL connectivity/migrations, account recovery and deployment remain separately unverified.
+SQLite and PostgreSQL persistence, schema migrations, cross-account ownership isolation, and atomic rate limiting are verified locally and via hosted readiness probes; external email verification and password recovery remain out of scope.
 
 ## Northline multi-segment corridor analytics
 
 Implemented in `api/northline.py` and `ml/northline/service.py`. Read-only routes exposing the 25-segment, 30-minute Northline historical corridor replay at horizons **30, 60, 90, and 120** minutes across five targets (`traffic_volume` in veh/30min, `avg_speed`, `travel_time`, `congestion_level`, `accident_risk`). Public upload and retraining stay outside the web API (`ml/northline/jobs.py` requires local owner opt-in). Missing local data/artifacts return HTTP 503 without leaking filesystem paths; invalid horizons/inputs return HTTP 422.
 
-- `GET /api/v1/northline/summary`: segment directory, data-quality counts, horizons, and partition boundaries.
+- `GET /api/v1/northline/summary`: segment directory, horizons, data-quality counts, mode, and time basis.
 - `GET /api/v1/northline/forecast?road_id=NL-001&horizon=30&issue_time=...`: forecast, intervals, actual (when retained), and target identity (`target_time = issue_time + horizon`).
 - `GET /api/v1/northline/history?road_id=NL-001&limit=96`: 1–1000 historical half-hour rows for the selected segment.
 - `GET /api/v1/northline/evaluation?horizon=30`: candidate metrics, validation/test splits, baseline comparisons, interval calibration/coverage, sequence benchmark, and per-segment breakdown.
@@ -88,4 +88,4 @@ Implemented in `api/northline.py` and `ml/northline/service.py`. Read-only route
 - `GET /api/v1/northline/export.csv?road_id=NL-001&start=...&end=...`: formula-safe recorded observations for selected roads/range (maximum 31 days).
 - `GET /api/v1/northline/explanation?road_id=NL-001&horizon=30&issue_time=...`: TreeSHAP feature contributions on the selected volume model and global feature importance.
 - `GET /api/v1/northline/monitoring?road_id=NL-001&horizon=30&as_of=...`: strictly chronological as-of replay window metrics using only targets available by `as_of`.
-- `GET /api/v1/northline/scenario?road_id=NL-001&horizon=30&issue_time=...&temperature=25&rainfall=5&visibility=1000`: bounded counterfactual weather override (`temperature` -60..60 °C, `rainfall` 0..300 mm, `visibility` 0..100000 m) holding non-weather features fixed.
+- `GET /api/v1/northline/scenario?road_id=NL-001&horizon=30&issue_time=...&temperature=25&rainfall=5&visibility=1000`: bounded counterfactual weather override (`temperature` -60..60 °C, `rainfall` 0..300 mm, `visibility` 0..100000 m, optional `weather_condition` in `clear|cloudy|rain|fog`) that recomputes derived flags/interactions (`rain_flag`, `low_visibility`, `rain_x_vc`, `rain_x_hcv`, `low_vis_x_peak`) while holding non-weather features fixed.

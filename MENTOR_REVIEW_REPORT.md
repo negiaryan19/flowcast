@@ -1,6 +1,6 @@
 # FlowCast internship mentor review
 
-Verified locally on 2–3 December 2026 (Asia/Kolkata) on readiness branch `codex/readiness-2026-12-03` (synced with `origin/main` `6145a16`). This report supersedes the earlier 1-hour / Gradient Boosting report. The five verified artifacts are version **0.5.0-h1 / h3 / h6 / h12 / h24**. No PR merge to `main` or live deployment was performed.
+Core evaluation verified locally on 2–3 December 2026 and readiness refreshed on 7 December 2026 (Asia/Kolkata). The five verified artifacts are version **0.5.0-h1 / h3 / h6 / h12 / h24**. The public UCI demo is deployed on Vercel with a Render/PostgreSQL API; the current readiness fixes are still under local review on `codex/deploy-model-bundle`.
 
 ## Submission scope
 
@@ -126,18 +126,18 @@ Five-minute mentor walkthrough:
 2. Change to +3h or +24h, select an earlier replay timestamp, and compare the forecast with its recorded target observation. Show issued time, target time and model version.
 3. Switch 80/90/95% prediction intervals and open SHAP. Explain that sensitivity is a different analysis and neither establishes causation.
 4. Open Model lab, show validation-selected candidates and held-out metrics, then change rainfall in the scenario tool. Read baseline, simulated estimate and difference. Sign in locally to save and rename a scenario if desired.
-5. Show observed anomaly timestamps, forecast-based alerts and the monitoring window. Open Copilot: without a key it clearly reports unavailable while the dashboard continues working. Explain that automated tests verify tool grounding, but a real provider response is still unverified.
+5. Show observed anomaly timestamps, forecast-based alerts and the monitoring window. Open Copilot and explain that the server key is present, but the live provider currently denies it with HTTP `403`. The dashboard continues working, and automated tests verify tool grounding, context binding, sanitized failures and ungrounded-answer rejection.
 
 ## Progress and remaining work
 
-**P0: complete locally** for evaluation, canonical replay/explanations and grounded Copilot logic. **P1: complete locally** for calibrated intervals, observed anomaly alerts, as-of monitoring and context-preserving weather scenarios. **P2: local tests, normal workflow, reproduction documentation and report complete**; live-provider validation is outstanding.
+**P0: complete locally** for evaluation, canonical replay/explanations and grounded Copilot logic. **P1: complete locally** for calibrated intervals, observed anomaly alerts, as-of monitoring and context-preserving weather scenarios. **P2: local tests, normal workflow, reproduction documentation and public UCI deployment complete**; a successful live Gemini completion still requires a corrected credential/API configuration.
 
 This is ready for a mentor review of the historical volume-forecasting core. It is not proof that every item of the original four-output brief or a production deployment is complete. A percentage would hide that scope distinction.
 
 Known limits and unverified work:
 
-- Live Gemini network/provider execution was not tested. Backend provider transport and browser responses were mocked; missing-key and failed/mismatched-tool fallbacks were exercised. The model selects read-only tools; the server renders facts from their results, rather than displaying unrestricted model prose.
-- PostgreSQL migrations, `DatabaseBackend.probe()`, cross-account isolation, `/health/ready`, and DB-backed multi-worker rate limiting were verified against local Docker `postgres:17-alpine` and multi-process SQLite; hosted Supabase/Render deployment and live load tests remain for the release step.
+- Live Gemini network transport was reached, but the configured production credential received HTTP `403`. Backend provider transport, permission failure, grounded tool routing and browser states are covered; a successful provider completion remains unverified.
+- PostgreSQL readiness and all five UCI models are healthy in the hosted Render deployment. Local cross-account and multi-worker behavior is covered by regression tests; the disposable PostgreSQL integration suite was not rerun on 7 December because Docker was unavailable. Live load testing remains outstanding.
 - Replay exposes the retained last 72 eligible test rows per horizon, not arbitrary dates from the full dataset. Observed errors are retrospective; the monitoring window delays error calculation until the matching target observation exists.
 - Source times are naive local wall-clock values. Daylight-saving ambiguity is not resolved to UTC. An hourly observation is assumed available at its timestamp; real feed latency would require an additional availability delay.
 - Training-range weather warnings identify unsupported values, including zero-variance snow; what-if deltas are model estimates, not causal effects.

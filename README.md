@@ -11,7 +11,7 @@ FlowCast is an explainable AI traffic forecasting and interactive 3D decision-su
 - **Traffic intelligence, anomalies & advisory alerts**: Weekday/hour observed heatmaps, Isolation Forest + trailing Z-score anomaly detection, and user-persisted advisory alert thresholds and acknowledgments.
 - **Counterfactual weather simulator**: Interactive sliders for temperature, rainfall, snowfall, and cloud cover with historical out-of-distribution warnings and authenticated scenario CRUD (`label`, `rename`, `duplicate`, `delete`, CSV export).
 - **Interactive 3D spatial view**: MapLibre GL corridor map with 2D/isometric 3D camera, simulated volume-driven vehicle motion (`reducedMotion`-aware), fullscreen toggle, and forecast replay.
-- **Grounded AI Copilot**: Read-only 11-tool Gemini REST API router with validated backend evidence and server-rendered factual answers (`GEMINI_API_KEY` server key required; fails cleanly with HTTP `503` when disabled).
+- **Grounded AI Copilot**: Read-only 11-tool Gemini REST API router with validated backend evidence and server-rendered factual answers (`GEMINI_API_KEY` server key required; fails cleanly with HTTP `503` when disabled or denied by the provider).
 
 Congestion, travel-time, accident-risk, and live-city claims require additional matching datasets. See [the model card](MODEL_CARD.md), [mentor report](MENTOR_REVIEW_REPORT.md), and [roadmap](ROADMAP.md) for scope details.
 
@@ -66,7 +66,9 @@ The project uses [Metro Interstate Traffic Volume](https://archive.ics.uci.edu/d
 
 All five artifacts were retrained using strict target-availability purging and separate calibration. Random Forest won validation at each horizon. Held-out MAE is **135.71 / 172.52 / 189.48 / 205.66 / 204.59 vehicles/hour** for +1h/+3h/+6h/+12h/+24h. +1h RMSE is **208.65**, WAPE **4.04%**, and empirical 90% interval coverage **94.69%**. Coverage is not an accuracy score.
 
-See [MODEL_CARD.md](MODEL_CARD.md) for UCI V2 metrics, baselines, target-timestamp diagnostics, and subgroup interval coverage, [the evaluation snapshot](docs/evaluation-2026-12-02.json) for exact split/count/version evidence, and [the mentor report](MENTOR_REVIEW_REPORT.md) for UCI readiness verification. Live Gemini calls and hosted Supabase/Render/Vercel deploys await credentials and owner approval.
+See [MODEL_CARD.md](MODEL_CARD.md) for UCI V2 metrics, baselines, target-timestamp diagnostics, and subgroup interval coverage, [the evaluation snapshot](docs/evaluation-2026-12-02.json) for exact split/count/version evidence, and [the mentor report](MENTOR_REVIEW_REPORT.md) for UCI readiness verification.
+
+The public UCI demonstration is deployed at [flowcast-traffic-operations.vercel.app](https://flowcast-traffic-operations.vercel.app) with its API on [Render](https://flowcast-api-5afd.onrender.com). The five UCI artifacts and PostgreSQL readiness were verified in that deployment. Northline source data and generated artifacts remain local and intentionally excluded from public builds. The configured production Gemini credential currently receives HTTP `403`; the dashboard remains functional and the API returns actionable credential/API-restriction guidance without exposing provider details.
 
 ## Northline Corridor Extension (30–120 min multi-segment + Streamlit)
 
@@ -75,7 +77,7 @@ Alongside the hourly I-94 benchmark, FlowCast integrates the 25-segment Northlin
 - **Cleaning & causal features**: [ml/northline/data.py](ml/northline/data.py) and [ml/northline/features.py](ml/northline/features.py) deduplicate 1,767 records, log physically invalid fields to `rejected.csv`, keep 4,499 missing windows un-imputed across a 181,200-row half-hour grid, join hour-end weather (`100%` key coverage) and calendar flags, and purge overlapping partition targets.
 - **Models & sequence benchmark**: [ml/northline/train.py](ml/northline/train.py), [ml/northline/tuning.py](ml/northline/tuning.py), and [ml/northline/sequence.py](ml/northline/sequence.py) benchmark 5 targets (`traffic_volume`, `avg_speed`, `travel_time`, `congestion_level`, `accident_risk`) using 2-fold purged expanding CV inside `train` plus PyTorch `LSTM`/`GRU`/`BiLSTM` trained from scratch.
 - **Serving & UI**: [api/northline.py](api/northline.py) routes, React `Northline corridor` view ([frontend/src/components/Northline.tsx](frontend/src/components/Northline.tsx)), EDA notebook ([notebooks/01_northline_eda.ipynb](notebooks/01_northline_eda.ipynb)), and the 12-view Streamlit app ([dashboard/northline.py](dashboard/northline.py)).
-- **Traceability & honest results**: See [docs/NORTHLINE_REQUIREMENTS.md](docs/NORTHLINE_REQUIREMENTS.md) and [docs/NORTHLINE_EVALUATION.md](docs/NORTHLINE_EVALUATION.md) for measured performance (`9.47%–10.27%` volume MAPE `<= 12%`, `2.343s` full-corridor inference, plus unmet macro-F1 / risk ROC-AUC / DL-vs-ML gaps).
+- **Traceability & honest results**: See [docs/NORTHLINE_REQUIREMENTS.md](docs/NORTHLINE_REQUIREMENTS.md) and [docs/NORTHLINE_EVALUATION.md](docs/NORTHLINE_EVALUATION.md) for measured performance (`9.92%–10.65%` volume MAPE `<= 12%`, `2.343s` full-corridor inference, plus unmet macro-F1 and risk ROC-AUC targets; sequence models win at 30/60 minutes only).
 
 ```bash
 python -m pip install -r requirements-northline.txt
