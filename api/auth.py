@@ -29,7 +29,7 @@ from api.db import (
     StorageUnavailableError,
     load_local_env,
 )
-from api.rate_limit import AttemptLimiter
+from api.rate_limit import AttemptLimiter, client_identifier
 
 load_local_env()
 
@@ -284,8 +284,7 @@ def set_session(response: Response, request: Request, user: User) -> None:
 def prepare_mutation(request: Request, *, throttle: bool = True) -> None:
     check_origin(request)
     if throttle:
-        # Do not trust forwarded headers from unconfigured proxies.
-        attempt_limiter.check(request.client.host if request.client else "unknown")
+        attempt_limiter.check(client_identifier(request))
 
 
 @router.post("/register", response_model=SessionResponse, status_code=201)

@@ -41,12 +41,12 @@ load_local_env()
 
 from api.auth import (  # noqa: E402
     COOKIE_NAME,
-    AttemptLimiter,
     OriginProtectedRoute,
     auth_store,
     check_origin,
 )
 from api.auth import router as auth_router  # noqa: E402
+from api.rate_limit import AttemptLimiter, client_identifier  # noqa: E402
 from ml.diagnostics import replay_monitoring  # noqa: E402
 from ml.explain import local_feature_contributions  # noqa: E402
 from ml.forecast import (  # noqa: E402
@@ -1010,7 +1010,7 @@ def copilot_chat(request: Request, payload: CopilotChatRequest) -> CopilotChatRe
         raise HTTPException(
             503, "AI Copilot is disabled because GEMINI_API_KEY is not configured on the server."
         )
-    copilot_limiter.check(request.client.host if request.client else "unknown")
+    copilot_limiter.check(client_identifier(request))
     _, selected = selected_forecast(payload.horizon, payload.target_time)
     for field in ("issue_time", "model_version"):
         if getattr(payload, field) is not None and getattr(payload, field) != selected[field]:

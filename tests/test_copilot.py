@@ -59,6 +59,36 @@ def test_gemini_permission_failure_returns_actionable_sanitized_error(
     assert "secret-provider-detail" not in message
 
 
+def test_gemini_request_uses_api_key_header_not_query_string(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = {}
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b'{"candidates": []}'
+
+    def fake_urlopen(req, timeout=25):
+        captured["url"] = req.full_url
+        captured["headers"] = dict(req.header_items())
+        return _FakeResp()
+
+    monkeypatch.setattr(copilot.url_request, "urlopen", fake_urlopen)
+    copilot._call_gemini({"contents": []}, "super-secret-key", "gemini-2.5-flash")
+    assert "super-secret-key" not in captured["url"]
+    assert "?key=" not in captured["url"]
+    assert captured["headers"].get("X-goog-api-key") == "super-secret-key"
+
+    with pytest.raises(copilot.CopilotUnavailableError, match="GEMINI_MODEL"):
+        copilot._call_gemini({"contents": []}, "super-secret-key", "../bad-model")
+
+
 def test_copilot_tools_execute_grounded_against_artifact(tmp_path: Path) -> None:
     artifact_path = tmp_path / "model.joblib"
     artifact = baseline_artifact()

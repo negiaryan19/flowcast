@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 from urllib import error as url_error
 from urllib import request as url_request
@@ -373,15 +374,20 @@ def _execute_tool(name: str, args: dict[str, Any], store: Any, selected: dict) -
     return {"error": f"Unknown tool: {name}"}
 
 
+_GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
 def _call_gemini(payload: dict[str, Any], api_key: str, model: str) -> dict[str, Any]:
-    endpoint = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        f"?key={api_key}"
-    )
+    if not _GEMINI_MODEL_RE.fullmatch(model):
+        raise CopilotUnavailableError("Configured Gemini model is invalid. Verify GEMINI_MODEL.")
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     req = url_request.Request(
         endpoint,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
         method="POST",
     )
     try:
@@ -393,7 +399,8 @@ def _call_gemini(payload: dict[str, Any], api_key: str, model: str) -> dict[str,
             401: "AI provider rejected the configured credential. Replace GEMINI_API_KEY.",
             403: (
                 "AI provider denied access. Verify that GEMINI_API_KEY is valid, the Gemini "
-                "Generative Language API is enabled, and the key restrictions allow this API."
+                "Generative Language API is enabled, and the key restrictions permit server "
+                "requests without HTTP-referrer blocking."
             ),
             404: "Configured Gemini model is unavailable. Verify GEMINI_MODEL.",
             429: "AI provider quota is temporarily exhausted. Retry after the quota resets.",
