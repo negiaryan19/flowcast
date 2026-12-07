@@ -125,7 +125,8 @@ test("Copilot suggestions and clear work without a delayed history overwriting a
     });
   });
   await go(page, "AI Copilot");
-  for (let i = 0; i < 4; i++) {
+  await expect(page.locator(".suggestion-chip")).toHaveCount(6);
+  for (let i = 0; i < 6; i++) {
     await page.locator(".suggestion-chip").nth(i).click();
     await expect(page.locator(".copilot-msg.assistant")).toHaveCount(i + 1);
   }

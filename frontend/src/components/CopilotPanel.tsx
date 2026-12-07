@@ -13,6 +13,8 @@ const SUGGESTED = [
   "Which model has the lowest validation and test error?",
   "Compare a rain scenario for the selected forecast.",
   "Show the historically busiest and quietest hours.",
+  "Summarize the Northline 25-segment corridor summary and quality status.",
+  "Compare Northline corridor segments and inspect NL-001 forecasts at 60 minutes.",
 ];
 
 export function CopilotPanel({
@@ -202,7 +204,7 @@ export function CopilotPanel({
         {!messages.length ? (
           <p className="summary-note">
             {status?.configured
-              ? "Ask a question about forecasts, model metrics, weather sensitivity, or traffic patterns."
+              ? "Ask about I-94 hourly forecasts, model metrics, weather sensitivity, or the separate Northline 25-segment corridor."
               : "Configure GEMINI_API_KEY in .env and restart the API to chat with the Copilot."}
           </p>
         ) : (
@@ -246,7 +248,7 @@ export function CopilotPanel({
           maxLength={1000}
           placeholder={
             status?.configured
-              ? "Ask about forecasts, anomalies, or weather sensitivity…"
+              ? "Ask about I-94 forecasts, Northline corridor, or weather sensitivity…"
               : "Configure GEMINI_API_KEY on server to enable chat"
           }
           disabled={!status?.configured || busy}

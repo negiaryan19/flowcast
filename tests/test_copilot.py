@@ -279,3 +279,227 @@ def test_alert_tool_validates_nested_forecast_context(monkeypatch) -> None:
         alert_reader=lambda: {"context": {"horizon_hours": 24}, "alerts": []},
     )
     assert "error" in result
+
+
+def test_northline_tool_declarations_remain_separate_from_uci_context() -> None:
+    declarations = {item["name"]: item for item in copilot.TOOL_DECLARATIONS}
+    for name in copilot.NORTHLINE_TOOL_NAMES:
+        props = declarations[name]["parameters"]["properties"]
+        assert "target_time" not in props
+        assert "horizon" not in props
+
+
+def test_northline_tools_validate_arguments_strictly() -> None:
+    assert "error" in copilot.execute_tool(
+        "get_northline_forecast",
+        {"road_id": "BAD-ID", "northline_horizon": 60},
+        object(),
+    )
+    assert "error" in copilot.execute_tool(
+        "get_northline_forecast",
+        {"road_id": "NL-001", "northline_horizon": 45},
+        object(),
+    )
+    assert "error" in copilot.execute_tool(
+        "get_northline_forecast",
+        {"road_id": "NL-001", "northline_horizon": 60, "issue_time": "not-a-timestamp"},
+        object(),
+    )
+    assert "error" in copilot.execute_tool(
+        "get_northline_segment_comparison",
+        {"limit": 99},
+        object(),
+    )
+
+
+def test_northline_tools_return_graceful_fallback_when_unavailable(monkeypatch) -> None:
+    class MissingNorthline:
+        def summary(self):
+            raise FileNotFoundError("missing summary")
+
+        def forecast(self, *args, **kwargs):
+            raise FileNotFoundError("missing forecast")
+
+        def comparison(self, *args, **kwargs):
+            raise FileNotFoundError("missing comparison")
+
+        def evaluation(self, *args, **kwargs):
+            raise FileNotFoundError("missing eval")
+
+        def sequences(self, *args, **kwargs):
+            raise FileNotFoundError("missing seq")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    monkeypatch.setattr(copilot, "northline_service", MissingNorthline())
+    artifact = replay_artifact()
+    monkeypatch.setattr(main.store, "artifacts", {1: artifact})
+
+    fallback = copilot.execute_tool("get_northline_summary", {}, main.store)
+    assert fallback["dataset"] == "northline"
+    assert fallback["available"] is False
+    assert "reproduce_northline.py" in fallback["detail"]
+
+    replies = iter(
+        [
+            provider_response(
+                {"functionCall": {"name": "get_northline_forecast", "args": {"road_id": "NL-001"}}}
+            ),
+            provider_response({"text": "Ignored prose."}),
+        ]
+    )
+    monkeypatch.setattr(copilot, "_call_gemini", lambda *_a: next(replies))
+    reply = copilot.answer_question("What is Northline NL-001 doing?", main.store)
+    assert reply["tools_used"] == ["get_northline_forecast"]
+    assert "Northline 25-segment corridor (separate from UCI I-94" in reply["answer"]
+    assert "Unavailable in this environment" in reply["answer"]
+
+
+def test_northline_tools_render_grounded_metrics_and_separation(monkeypatch) -> None:
+    class FakeNorthline:
+        def summary(self):
+            return {
+                "mode": "historical_replay",
+                "time_basis": "source local time",
+                "horizons_minutes": [30, 60, 90, 120],
+                "segments": [{"road_id": "NL-001", "road_name": "Northline 1"}],
+                "quality": {"missing_windows": 12, "duplicates_removed": 3},
+            }
+
+        def forecast(self, road_id, horizon, issue_time=None):
+            return {
+                "mode": "historical_replay",
+                "identity": {
+                    "road_id": road_id,
+                    "horizon_minutes": horizon,
+                    "issue_time": issue_time or "2025-05-31T20:00:00",
+                    "target_time": "2025-05-31T21:00:00",
+                },
+                "targets": {
+                    "traffic_volume": {
+                        "forecast": 215.5,
+                        "observed": 210.0,
+                        "units": "vehicles/30 minutes",
+                        "model": "xgboost",
+                        "model_version": f"northline-1-h{horizon}",
+                    },
+                    "accident_risk": {
+                        "forecast": 0.0142,
+                        "observed": 0,
+                        "units": "probability",
+                        "model": "xgboost_platt",
+                        "model_version": f"northline-1-h{horizon}",
+                    },
+                },
+            }
+
+        def comparison(self, start=None, end=None):
+            return {
+                "start": start or "2025-05-01T00:00:00",
+                "end": end or "2025-05-31T23:59:59",
+                "units": {"mean_volume": "vehicles/30 minutes"},
+                "rows": [
+                    {
+                        "road_id": "NL-001",
+                        "road_name": "First",
+                        "mean_volume": 100.0,
+                        "mean_speed": 42.0,
+                        "mean_travel_minutes": 3.5,
+                        "incident_windows": 2,
+                    },
+                    {
+                        "road_id": "NL-002",
+                        "road_name": "Second",
+                        "mean_volume": 250.0,
+                        "mean_speed": 31.0,
+                        "mean_travel_minutes": 5.1,
+                        "incident_windows": 5,
+                    },
+                ],
+            }
+
+        def evaluation(self, horizon):
+            return {
+                "horizon_minutes": horizon,
+                "version": f"northline-1-h{horizon}",
+                "targets": {
+                    "congestion_level": {
+                        "champion": "xgboost",
+                        "candidates": {
+                            "xgboost": {
+                                "test": {
+                                    "macro_f1": 0.72,
+                                    "sample_count": 1000,
+                                    "confusion_matrix": [[10, 1], [2, 20]],
+                                }
+                            }
+                        },
+                        "intervals": {},
+                    }
+                },
+            }
+
+        def sequences(self, horizon):
+            return {
+                "classical_champion": "xgboost",
+                "classical_test_rmse": 34.5,
+                "rows": [
+                    {
+                        "model": "tcn",
+                        "length": 48,
+                        "validation_rmse": 36.0,
+                        "test_rmse": 37.2,
+                        "beats_classical": False,
+                    }
+                ],
+            }
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    monkeypatch.setattr(copilot, "northline_service", FakeNorthline())
+    artifact = replay_artifact()
+    monkeypatch.setattr(main.store, "artifacts", {1: artifact})
+
+    replies = iter(
+        [
+            provider_response(
+                {
+                    "functionCall": {
+                        "name": "get_northline_forecast",
+                        "args": {"road_id": "NL-001", "northline_horizon": 60},
+                    }
+                }
+            ),
+            provider_response(
+                {
+                    "functionCall": {
+                        "name": "get_northline_segment_comparison",
+                        "args": {"limit": 1},
+                    }
+                }
+            ),
+            provider_response(
+                {
+                    "functionCall": {
+                        "name": "get_northline_model_performance",
+                        "args": {"northline_horizon": 60},
+                    }
+                }
+            ),
+            provider_response({"text": "Done"}),
+        ]
+    )
+    monkeypatch.setattr(copilot, "_call_gemini", lambda *_a: next(replies))
+    reply = copilot.answer_question("Give me Northline performance and segment metrics", main.store)
+    assert reply["tools_used"] == [
+        "get_northline_forecast",
+        "get_northline_segment_comparison",
+        "get_northline_model_performance",
+    ]
+    assert "Historical I-94 replay" not in reply["answer"]
+    assert "NL-001" in reply["answer"]
+    assert "1.42% Platt-calibrated" in reply["answer"]
+    assert "NL-002" in reply["answer"]
+    assert (
+        "congestion_level (champion xgboost): macro_f1=0.7200, sample_count=1000"
+        in reply["answer"]
+    )
+    assert "trails classical" in reply["answer"]
