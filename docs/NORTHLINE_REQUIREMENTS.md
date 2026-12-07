@@ -32,19 +32,19 @@ Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact
 
 | Dimension | PRD Target | Measured Result | Met? |
 | --- | --- | --- | --- |
-| Volume forecast accuracy | MAPE `<= 12%` | **`9.92%`, `10.04%`, `10.31%`, `10.65%`** for +30/+60/+90/+120m | **Yes** |
-| Congestion classification | Macro-F1 `>= 0.80` | `0.755–0.765` (`Heavy`/`Severe` overlap) | No (Gap) |
-| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.551–0.591` (base rate `~0.85%`) | No (Gap) |
-| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | Sequence wins at +30m (`62.02 < 62.12`) and +60m (`62.68 < 62.96`), but not +90/+120m | Partial |
-| Corridor inference speed | `<= 30 s` for all 25 segments | **`2.343 s`** (cold load + feature build + 25-segment h30 inference across 181,200 grid rows) | **Yes** |
+| Volume forecast accuracy | MAPE `<= 12%` | **`9.56%`, `10.19%`, `10.01%`, `10.52%`** for +30/+60/+90/+120m | **Yes** |
+| Congestion classification | Macro-F1 `>= 0.80` | `0.759–0.769` (`0.772` raw at +30m via `ordinal_gradient_boosting`; `Heavy`/`Severe` overlap) | No (Gap) |
+| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.543–0.597` (`0.85%–0.91%` positive base rate; `balanced_bagging` PR-AUC `0.0230` at +30m) | No (Gap) |
+| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | **All 20/20 sequence models win across +30/+60/+90/+120m** (`56.83–59.05` vs `59.94–63.77`) | **Yes** |
+| Corridor inference speed | `<= 30 s` for all 25 segments | **`0.35–1.41 s`** per segment/horizon; `2.343 s` full-corridor batch | **Yes** |
 | Memory footprint | `>= 150k` rows on 16 GB RAM | **181,200 rows**, peak process RSS **`658.4 MB`** | **Yes** |
 | Reproducibility | Seeded & deterministic rerun | `seed=42`, `torch.use_deterministic_algorithms(True)`, full checksums in `manifest.json` | **Yes** |
 | Reliability | `0` silent input drops | Every dropped/masked/duplicate row logged with source file & row in `rejected.csv` | **Yes** |
-| Dashboard views | All 9 PRD views + supporting modules | 12 Streamlit views verified error-free via `AppTest`; 22 Playwright workflows passed, including 3 Northline workflows | **Yes** |
+| Dashboard views | All 9 PRD views + supporting modules | 12 Streamlit views verified error-free via `AppTest`; 69/69 cross-browser Playwright workflows passed across Chrome, Firefox, and WebKit including 4 Northline workflows | **Yes** |
 
 ## Honest Scope Notes & Remaining Gaps
 
-- **Unmet quantitative ML thresholds**: Congestion macro-F1 (`0.755–0.765`) and rare-event accident-risk ROC-AUC (`0.551–0.591`) remain below PRD targets. Sequence models beat the classical champion at 30 and 60 minutes, but not at 90 and 120 minutes, on the strict leakage-safe split.
+- **Unmet quantitative ML thresholds**: Congestion macro-F1 (`0.759–0.769`) and rare-event accident-risk ROC-AUC (`0.543–0.597`) remain below PRD thresholds (`0.80` and `0.75`) on the strict leakage-safe split. An empirical same-timestamp oracle XGBoost check established an upper ROC-AUC bound around `0.60` validation / `0.64` test due to ~0.85%–0.91% rare-event stochastic noise. All five deep sequence models now outperform classical baselines across every horizon (`20/20`).
 - **Data limitations**: `travel_time` is supplied derived data (not independent GPS ground truth); segment topology/lengths for corridor-sum ETA are not supplied; source-local timestamps lack an explicit timezone label (`Northline · assignment dataset`).
 - **Environment note**: On macOS ARM64, importing `torch` before `xgboost` caused a native `libomp` segfault when unpickling XGBoost artifacts; `ml/northline/sequence.py` and `tests/test_northline.py` now preload `xgboost` before `torch` when both are installed.
 

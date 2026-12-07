@@ -15,13 +15,13 @@ Readiness work was merged through PR #22 after backend, frontend and browser job
 | P0: trustworthy evaluation | Five verified 0.5.0 artifacts; issue/target alignment; strict target purging; separate validation/calibration/test | Complete |
 | P0: replay and explainability | Canonical model/time/horizon identity; exact-row SHAP; delayed-response regression tests | Complete |
 | P0: security & Docker parity | Pre-body `Origin` validation across all 10 mutating routes; clean-context `Dockerfile` + `${PORT:-8000}` + `render.yaml` | Complete |
-| P0: grounded Copilot | Successful tools required; bounded server arguments; context and ownership validation; evidence-rendered facts | Local logic verified; live Gemini unverified |
+| P0: grounded Copilot | 15 grounded read-only tools (11 UCI + 4 separated Northline with fallback); `x-goog-api-key` header auth; bounded server arguments; context/ownership checks | Local logic verified; live Gemini unverified |
 | P1: prediction intervals & diagnostics | Independent calibration + subgroup coverage audit; target-timestamp hourly/weekday/segment error slicing | Complete |
 | P1: anomalies, alerts, Postgres & throttling | Training-only detector reference; observed vs forecast labels; Docker Postgres 17 migrations/isolation/probe; multi-worker throttling | Complete |
 | P1: weather scenarios | Fixed context/weather-only changes; measured range warnings; owner-scoped saved context | Complete |
-| P2: verification and mentor demo | 193 backend checks, all 12 Streamlit views, 22 Playwright workflows, `npm audit`, Ruff/format/typecheck/build and passing GitHub CI | Complete for mentor review |
-| Northline extension | 25 segments, four horizons, five outputs, analytics/export surfaces and honest threshold gaps | Complete as a historical assignment experiment |
-| Live deploy | Hosted Vercel UI and Render/PostgreSQL UCI API are operational; live feeds and a successful Gemini completion remain unavailable | Public historical demo complete; Gemini credential correction required |
+| P2: verification and mentor demo | 202 backend checks collected (`199` local non-PostgreSQL passes + `3` Postgres CI), all 12 Streamlit views, `69/69` cross-browser Playwright workflows (`Chrome`, `Firefox`, `WebKit`), `npm audit`, Ruff/Prettier/typecheck/build and Docker/cross-browser CI | Complete for mentor review |
+| Northline extension | 25 segments, four horizons, five outputs, `20/20` deep sequence wins over classical, 9.56%–10.52% volume MAPE, honest dataset limits on congestion/risk | Complete with Phase 3 optimization |
+| Live deploy | Render API operational on `main` (`3b48058`); Vercel production `dpl_Aqc9nJ8t3HKqowNoYJsukyk4mUVp` stale pre-PR-#24; Gemini key returns HTTP `403` | Public demo live; Vercel redeploy and Gemini key update required |
 
 Random Forest is the validation-selected champion for +1h, +3h, +6h, +12h and +24h. Held-out MAE is respectively **135.71, 172.52, 189.48, 205.66 and 204.59 vehicles/hour**. See [the current model card](MODEL_CARD.md) and [evaluation snapshot](docs/evaluation-2026-12-02.json) for sample counts, exact boundaries, baseline comparisons and interval coverage.
 
@@ -160,7 +160,7 @@ Branch policy and GitHub workflow:
 1. Keep `reports/axontra-2026-12-01/`, `.env`, caches, and binaries excluded from commits.
 2. Verify exact local time, complete diff, and full test/lint/build/Docker checks before committing.
 3. Organize FlowCast changes into coherent conventional commits attributed to `negiaryan19`.
-4. Push `codex/readiness-2026-12-03` for CI verification without force-pushing, merging to `main`, or deploying.
+4. Push `fix/production-stabilization` for CI verification only after explicit owner authorization without force-pushing, merging to `main`, or deploying.
 
 The initial 20-item scaffold backlog has been superseded by the verified phase table above; it is no longer an outstanding development checklist.
 

@@ -21,20 +21,13 @@ npm run build
 npm run test:e2e
 ```
 
-The complete local backend run on 7 December 2026 passed **189 tests** with **4 skips**: one opt-in Northline real-artifact test and the **3** disposable-PostgreSQL integration tests because no local PostgreSQL URL was supplied. The Northline real-artifact test passed in a separate `FLOWCAST_VERIFY_NORTHLINE=true` run. The suite includes the 12-view Streamlit `AppTest`, UCI real-artifact checks, the Render readiness-manifest regression, and sanitized Gemini permission-failure coverage. The remaining upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` is neither hidden nor fatal.
+The complete local backend collection comprises **202 tests**: when run with `FLOWCAST_VERIFY_ARTIFACTS=true` and `FLOWCAST_VERIFY_NORTHLINE=true`, all **199** non-PostgreSQL tests pass while the **3** disposable-PostgreSQL integration checks skip locally without `FLOWCAST_TEST_DATABASE_URL` (and are enforced non-skipped in the PostgreSQL 17 CI job). The suite includes the 12-view Streamlit `AppTest`, UCI real-artifact checks, Northline real-artifact and zero-`ConvergenceWarning` checks, 15-tool Copilot isolation checks, reverse-proxy rate-limiting checks, and manifest/lockfile synchronization checks. The remaining upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` is neither hidden nor fatal.
 
-Playwright passes **22** browser workflows with one opt-in real-Northline workflow skipped in the default isolated run. These cover the UCI workspace, forecast identity, Copilot grounding and failure states, responsive layouts, MapLibre fallbacks, settings, reports, alerts, scenarios, and Northline availability guidance. They run alongside the Vite configuration test, Ruff, Prettier, TypeScript and the production Vite build. The lazy MapLibre spatial chunk is about **1.07 MB minified / 298 KB gzip** and still triggers Vite's advisory; it does not block initial non-map views.
+Playwright passes **69/69** cross-browser workflow runs locally across Chrome, Firefox, and WebKit (`FLOWCAST_CROSS_BROWSER=true FLOWCAST_VERIFY_NORTHLINE=true`, covering all **23** specs including real Northline replay, SHAP, and weather scenarios; CI excludes the opt-in local Northline spec via `--grep-invert "real Northline artifacts"`). These cover direct `/northline` routing, 503 unavailability recovery, UCI replay consistency, 15-tool Copilot grounding and failure states, responsive layouts (`390x844`, `768x1024`, `1440x900`), MapLibre fallbacks, settings, reports, alerts, scenarios, and exports. They run alongside the Vite configuration test, Ruff, Prettier, TypeScript and the production Vite build. The lazy MapLibre spatial chunk is about **1.07 MB minified / 300 KB gzip** and triggers Vite's advisory; it does not block initial non-map views.
 
-The last completed `npm audit --audit-level=high` reported **0 vulnerabilities**. The 7 December rerun could not reach `registry.npmjs.org` from the restricted verification environment. Five warm local
-FastAPI `TestClient` samples measured median response times of **10.1 ms** for
-Northline summary, **17.5 ms** for a real h30 forecast, **26.3 ms** for road
-comparison, and **28.6 ms** for weather analysis. These are local process
-measurements, not network or production service-level guarantees.
+`npm audit --audit-level=high` reported **0 vulnerabilities** cleanly in the verification environment. Local Northline `service.forecast` measurements across horizons after Phase 3 optimization measured **1.41s** (`h30` cold feature load) and **0.35–0.38s** (`h60`–`h120`), comfortably within the 30-second SLA. Five earlier warm local FastAPI `TestClient` samples measured median response times of **10.1 ms** for Northline summary, **17.5 ms** for `h30` forecast, **26.3 ms** for road comparison, and **28.6 ms** for weather analysis.
 
-The Dockerfile and `.dockerignore` were reviewed for the self-trained UCI image,
-non-root user, health check and secret/data exclusions. `docker build` could not
-run on 6 December because Docker Desktop was stopped, so clean container runtime
-verification remains a manual follow-up.
+GitHub Actions (`ci.yml`) defines the `containers` job to build both backend (`Dockerfile`) and frontend (`frontend/Dockerfile`) images and smoke-test `/health/ready`, `/api/v1/forecast/1`, Nginx `/northline` SPA rewrites, and security headers. Local `docker build` could not execute while Docker Desktop was stopped.
 
 ## Reproduce training when source or pipeline changes
 

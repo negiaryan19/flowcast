@@ -26,9 +26,11 @@ FlowCast splits cleanly between a static React/Vite frontend (deployable to Verc
 
 ## Production checklist
 
-- Set `FLOWCAST_ALLOW_ORIGINS` to the deployed dashboard origin.
+- Set `FLOWCAST_ENV=production` and `FLOWCAST_AUTO_MIGRATE=false` (apply [db/schema.sql](../db/schema.sql) in an explicit migration step before booting replicas; `render.yaml` enforces both defaults).
+- Set `FLOWCAST_ALLOW_ORIGINS` to the deployed dashboard origin (never `*` in production).
 - Set `FLOWCAST_COOKIE_SECURE=true` behind HTTPS (and `FLOWCAST_COOKIE_SAMESITE=none` if hosting frontend and API on separate origins).
-- Store `DATABASE_URL` and `GEMINI_API_KEY` only in the host secret manager — never commit `.env`.
+- Set `FLOWCAST_TRUSTED_PROXIES` to explicit reverse-proxy CIDRs (never `*`) so `api/rate_limit.py` parses `X-Forwarded-For` right-to-left without trusting spoofed client headers.
+- Store `DATABASE_URL` and `GEMINI_API_KEY` only in the host secret manager — never commit `.env`. Gemini requests authenticate via the `x-goog-api-key` HTTP header cleanly.
 - Use managed PostgreSQL / Supabase (Session Pooler URI; SSL `sslmode=require` is automatically enforced for remote hosts) for `users`, `sessions`, `scenario_logs`, `alert_preferences`, and `copilot_messages`.
 - Set `FLOWCAST_LOG_SCENARIOS=true` if running on local SQLite and scenario persistence is desired (PostgreSQL persists scenarios automatically).
 - Train and validate model artifacts in CI or a controlled training job (`python -m ml.train`), then publish accepted artifacts through a container build or protected object storage.
