@@ -26,4 +26,3 @@ reports/*.csv
 reports/*.png
 
 *.log
-uv.lock
