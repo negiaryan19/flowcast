@@ -47,7 +47,7 @@ export default defineConfig({
     {
       command: `${pythonCmd} -m uvicorn api.main:app --host 127.0.0.1 --port 8765`,
       cwd: "..",
-      url: `${apiUrl}/health`,
+      url: `${apiUrl}/health/ready`,
       reuseExistingServer: false,
       env: {
         ...process.env,
@@ -62,6 +62,7 @@ export default defineConfig({
         FLOWCAST_ALLOW_ORIGINS: appUrl,
         FLOWCAST_COOKIE_SECURE: "false",
         FLOWCAST_COOKIE_SAMESITE: "strict",
+        FLOWCAST_AUTH_RATE_LIMIT: "100",
       },
     },
     {

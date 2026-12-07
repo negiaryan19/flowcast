@@ -25,4 +25,6 @@ def production_issues() -> list[str]:
         issues.append("Production PostgreSQL connections must require TLS.")
     if os.getenv("FLOWCAST_AUTO_MIGRATE", "false").lower() != "false":
         issues.append("Run explicit migrations before production startup; disable auto migration.")
+    if os.getenv("FLOWCAST_AUTH_RATE_LIMIT"):
+        issues.append("Production authentication throttling cannot be overridden.")
     return issues

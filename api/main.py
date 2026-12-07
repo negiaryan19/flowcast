@@ -6,6 +6,8 @@ import logging
 import math
 import os
 import pickle
+import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -910,6 +912,24 @@ def delete_scenario(scenario_id: int, request: Request) -> dict[str, int]:
     return {"deleted": scenario_id}
 
 
+_PROBE_CACHE_LOCK = threading.Lock()
+_PROBE_CACHE: dict[str, Any] = {"key": None, "expires": 0.0, "value": None}
+
+
+def _cached_database_probe(ttl_seconds: float = 30.0) -> dict[str, Any]:
+    """Reuse recent non-critical monitoring probe results to avoid per-request remote DB latency."""
+    backend = auth_store.backend
+    cache_key = (id(backend), backend.backend_name, backend.database_url, str(backend.path))
+    now = time.monotonic()
+    with _PROBE_CACHE_LOCK:
+        if _PROBE_CACHE["key"] == cache_key and now < _PROBE_CACHE["expires"]:
+            return dict(_PROBE_CACHE["value"])
+    result = backend.probe()
+    with _PROBE_CACHE_LOCK:
+        _PROBE_CACHE.update({"key": cache_key, "expires": now + ttl_seconds, "value": dict(result)})
+    return result
+
+
 @app.get("/api/v1/system/monitoring")
 def system_monitoring(horizon: int = 1, target_time: str | None = None) -> dict[str, Any]:
     require_supported_horizon(horizon)
@@ -923,7 +943,7 @@ def system_monitoring(horizon: int = 1, target_time: str | None = None) -> dict[
     return {
         "service_version": "0.3.0",
         "database_backend": auth_store.backend_name,
-        "database": auth_store.backend.probe(),
+        "database": _cached_database_probe(),
         "copilot_configured": copilot_configured(),
         "horizon_hours": horizon,
         "available_horizons": store.available_horizons(),
