@@ -57,6 +57,48 @@ def summary():
     }
 
 
+def _apply_weather_overrides(features: pd.DataFrame, weather: dict | None) -> pd.DataFrame:
+    """Update weather inputs cleanly and recompute derived weather interaction features."""
+    updated = features.copy()
+    if not weather:
+        return updated
+    allowed = ("temperature", "rainfall", "visibility", "weather_condition")
+    for key, value in weather.items():
+        if key in updated.columns or key in allowed:
+            updated[key] = value
+    rain = pd.to_numeric(updated["rainfall"], errors="coerce") if "rainfall" in updated else None
+    vis = pd.to_numeric(updated["visibility"], errors="coerce") if "visibility" in updated else None
+    if "rainfall" in weather and "rain_flag" in updated:
+        updated["rain_flag"] = rain.gt(0).astype(float).where(rain.notna())
+    if "visibility" in weather and "low_visibility" in updated:
+        updated["low_visibility"] = vis.lt(1000).astype(float).where(vis.notna())
+    if "rain_x_vc" in updated and "rain_flag" in updated and "volume_capacity_ratio" in updated:
+        updated["rain_x_vc"] = (
+            pd.to_numeric(updated["rain_flag"], errors="coerce")
+            * pd.to_numeric(updated["volume_capacity_ratio"], errors="coerce")
+        )
+    if "rain_x_hcv" in updated and "rain_flag" in updated and "share_hcv" in updated:
+        updated["rain_x_hcv"] = (
+            pd.to_numeric(updated["rain_flag"], errors="coerce")
+            * pd.to_numeric(updated["share_hcv"], errors="coerce")
+        )
+    if "low_vis_x_peak" in updated and "low_visibility" in updated and "peak_period" in updated:
+        updated["low_vis_x_peak"] = (
+            pd.to_numeric(updated["low_visibility"], errors="coerce")
+            * pd.to_numeric(updated["peak_period"], errors="coerce")
+        )
+    if "weather_condition" in updated and "weather_condition" not in weather:
+        rain_val = float(rain.iloc[0]) if rain is not None and pd.notna(rain.iloc[0]) else 0.0
+        vis_val = float(vis.iloc[0]) if vis is not None and pd.notna(vis.iloc[0]) else 10000.0
+        if rain_val > 0:
+            updated["weather_condition"] = "rain"
+        elif vis_val < 1000:
+            updated["weather_condition"] = "fog"
+        elif str(updated["weather_condition"].iloc[0]) in ("rain", "fog"):
+            updated["weather_condition"] = "clear"
+    return updated
+
+
 def evaluate_row(row, bundle, weather=None):
     if bundle["model"] is None:
         if weather:
@@ -66,13 +108,7 @@ def evaluate_row(row, bundle, weather=None):
         if bundle["target"] == "congestion_level":
             value = CLASSES.index(value) if value in CLASSES else np.nan
         return float(value), None
-    features = row[bundle["features"]].copy()
-    for key, value in (weather or {}).items():
-        features[key] = value
-    if weather and "rainfall" in weather and "rain_flag" in features:
-        features["rain_flag"] = float(weather["rainfall"] > 0)
-    if weather and "visibility" in weather and "low_visibility" in features:
-        features["low_visibility"] = float(weather["visibility"] < 1000)
+    features = _apply_weather_overrides(row[bundle["features"]], weather)
     x = bundle["preprocessor"].transform(features)
     model = bundle["model"]
     with threadpool_limits(limits=1):
@@ -326,6 +362,14 @@ def _spreadsheet_safe(value):
     return value
 
 
+def sanitize_csv_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """Escape spreadsheet formula triggers across string/object CSV cells."""
+    result = frame.copy()
+    for column in result.select_dtypes(include=["object", "string"]).columns:
+        result[column] = result[column].map(_spreadsheet_safe)
+    return result
+
+
 def export_csv(road_ids=None, start=None, end=None):
     data, _, _ = _range(start, end)
     selected_roads = list(dict.fromkeys(road_ids or []))
@@ -356,9 +400,7 @@ def export_csv(road_ids=None, start=None, end=None):
         "roadwork_flag",
         "observed_window",
     ]
-    result = data[columns].copy()
-    for column in result.select_dtypes(include="object"):
-        result[column] = result[column].map(_spreadsheet_safe)
+    result = sanitize_csv_frame(data[columns])
     buffer = StringIO()
     result.to_csv(buffer, index=False, lineterminator="\n")
     return buffer.getvalue()

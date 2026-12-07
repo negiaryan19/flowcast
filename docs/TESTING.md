@@ -1,6 +1,6 @@
 # FlowCast verification guide
 
-Evidence completed 6 December 2026 IST. Run against local test storage, not an existing database from `.env`.
+Evidence refreshed 7 December 2026 IST. Run against local test storage, not an existing database from `.env`.
 
 ## Executed commands and results
 
@@ -21,11 +21,11 @@ npm run build
 npm run test:e2e
 ```
 
-The complete local backend run on 6 December 2026 collected **187 tests** and passed **184**, with only the **3** disposable-PostgreSQL integration tests skipped because no local PostgreSQL URL was supplied. This includes **28** Northline unit/API/artifact checks, one 12-view Streamlit `AppTest`, and **5** UCI real-artifact checks. The remaining upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` is neither hidden nor fatal.
+The complete local backend run on 7 December 2026 passed **189 tests** with **4 skips**: one opt-in Northline real-artifact test and the **3** disposable-PostgreSQL integration tests because no local PostgreSQL URL was supplied. The Northline real-artifact test passed in a separate `FLOWCAST_VERIFY_NORTHLINE=true` run. The suite includes the 12-view Streamlit `AppTest`, UCI real-artifact checks, the Render readiness-manifest regression, and sanitized Gemini permission-failure coverage. The remaining upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` is neither hidden nor fatal.
 
-Playwright passes **22** browser workflows: **19** core UCI/readiness checks and **3** Northline checks (including a real-artifact replay/SHAP/scenario run). These run alongside the Vite configuration test, Ruff, Prettier, TypeScript and the production Vite build. The lazy MapLibre spatial chunk is about **1.07 MB minified / 298 KB gzip** and still triggers Vite's advisory; it does not block initial non-map views.
+Playwright passes **22** browser workflows with one opt-in real-Northline workflow skipped in the default isolated run. These cover the UCI workspace, forecast identity, Copilot grounding and failure states, responsive layouts, MapLibre fallbacks, settings, reports, alerts, scenarios, and Northline availability guidance. They run alongside the Vite configuration test, Ruff, Prettier, TypeScript and the production Vite build. The lazy MapLibre spatial chunk is about **1.07 MB minified / 298 KB gzip** and still triggers Vite's advisory; it does not block initial non-map views.
 
-`npm audit --audit-level=high` reported **0 vulnerabilities**. Five warm local
+The last completed `npm audit --audit-level=high` reported **0 vulnerabilities**. The 7 December rerun could not reach `registry.npmjs.org` from the restricted verification environment. Five warm local
 FastAPI `TestClient` samples measured median response times of **10.1 ms** for
 Northline summary, **17.5 ms** for a real h30 forecast, **26.3 ms** for road
 comparison, and **28.6 ms** for weather analysis. These are local process
@@ -79,4 +79,4 @@ These tests are functional checks, not pixel comparison, accessibility certifica
 
 ## Local demo and external boundaries
 
-See [the mentor demo guide](MENTOR_DEMO_GUIDE.md) for startup commands. The dashboard remains usable without Gemini. No actual Gemini completion, paid service, production database migration, cloud deployment, push, merge or production setting change was performed. Network/provider behavior beyond the mocked contract remains unverified.
+See [the mentor demo guide](MENTOR_DEMO_GUIDE.md) for startup commands. The dashboard remains usable without Gemini. The Vercel/Render/PostgreSQL UCI deployment was exercised separately; its Gemini request reached the provider but returned HTTP `403`. Replace the Render credential with a valid key whose project enables the Gemini Generative Language API and whose restrictions allow that API, then repeat one grounded request. No paid service was enabled.

@@ -8,7 +8,7 @@ See [the mentor review report](MENTOR_REVIEW_REPORT.md) for a shareable project 
 
 ## Current project status
 
-Readiness work was merged through PR #22 after backend, frontend and browser jobs passed. The unrelated `reports/` folder, raw datasets, local model binaries and secrets remained excluded. No force-push or live cloud deployment was performed.
+Readiness work was merged through PR #22 after backend, frontend and browser jobs passed. The public UCI demo is deployed on Vercel with a Render/PostgreSQL API; Northline source data and artifacts remain local. The unrelated `reports/` folder, raw datasets, local model binaries and secrets remain excluded, and no force-push was performed.
 
 | Milestone | Verified evidence | Status |
 | --- | --- | --- |
@@ -19,9 +19,9 @@ Readiness work was merged through PR #22 after backend, frontend and browser job
 | P1: prediction intervals & diagnostics | Independent calibration + subgroup coverage audit; target-timestamp hourly/weekday/segment error slicing | Complete |
 | P1: anomalies, alerts, Postgres & throttling | Training-only detector reference; observed vs forecast labels; Docker Postgres 17 migrations/isolation/probe; multi-worker throttling | Complete |
 | P1: weather scenarios | Fixed context/weather-only changes; measured range warnings; owner-scoped saved context | Complete |
-| P2: verification and mentor demo | 187 backend checks, all 12 Streamlit views, 22 Playwright workflows, `npm audit`, Ruff/format/typecheck/build, duplicate passing GitHub CI runs | Complete for local mentor review |
+| P2: verification and mentor demo | 193 backend checks, all 12 Streamlit views, 22 Playwright workflows, `npm audit`, Ruff/format/typecheck/build and passing GitHub CI | Complete for mentor review |
 | Northline extension | 25 segments, four horizons, five outputs, analytics/export surfaces and honest threshold gaps | Complete as a historical assignment experiment |
-| Live deploy | Live feeds, live Gemini call and hosted Render/Vercel deployment | Requires owner credentials and separate approval |
+| Live deploy | Hosted Vercel UI and Render/PostgreSQL UCI API are operational; live feeds and a successful Gemini completion remain unavailable | Public historical demo complete; Gemini credential correction required |
 
 Random Forest is the validation-selected champion for +1h, +3h, +6h, +12h and +24h. Held-out MAE is respectively **135.71, 172.52, 189.48, 205.66 and 204.59 vehicles/hour**. See [the current model card](MODEL_CARD.md) and [evaluation snapshot](docs/evaluation-2026-12-02.json) for sample counts, exact boundaries, baseline comparisons and interval coverage.
 

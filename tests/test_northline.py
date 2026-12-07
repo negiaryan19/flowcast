@@ -238,7 +238,15 @@ def test_calibrated_svm_platt_and_risk_threshold(northline_source):
 
     data, _, _ = prepare(northline_source)
     frame, features = build_features(data, 30)
-    assert {"accident_count_mean_48", "speed_anomaly_z", "corridor_accident_rate"} <= set(features)
+    assert {
+        "accident_count_mean_48",
+        "speed_anomaly_z",
+        "corridor_accident_rate",
+        "target_yesterday_vc",
+        "target_lastweek_vc",
+        "diurnal_vc_ramp",
+        "expected_vc_from_ramp",
+    } <= set(features)
 
     class _DummyRisk:
         classes_ = np.array([0, 1])
@@ -758,6 +766,11 @@ def test_reproduction_pipeline_orchestrates_isolated_training(monkeypatch, tmp_p
     monkeypatch.setattr(pipeline, "DATA", processed)
     monkeypatch.setattr(pipeline, "prepare", lambda path: (frame, {"rows": 1}, rejected))
     monkeypatch.setattr(
+        pipeline,
+        "evaluate_cleaning_treatments",
+        lambda _frame: {"recommended_mode": "raw"},
+    )
+    monkeypatch.setattr(
         pipeline.subprocess,
         "run",
         lambda command, check: calls.append((command, check)),
@@ -766,7 +779,10 @@ def test_reproduction_pipeline_orchestrates_isolated_training(monkeypatch, tmp_p
     pipeline.run(source, epochs=4)
     assert (processed / "observations.csv").is_file()
     assert (processed / "rejected.csv").is_file()
-    assert json.loads((processed / "quality.json").read_text()) == {"rows": 1}
+    assert json.loads((processed / "quality.json").read_text()) == {
+        "rows": 1,
+        "causal_treatment_ablation": {"recommended_mode": "raw"},
+    }
     assert [call[0][2] for call in calls] == [
         "ml.northline.train",
         "ml.northline.sequence",
@@ -776,3 +792,43 @@ def test_reproduction_pipeline_orchestrates_isolated_training(monkeypatch, tmp_p
     assert generated == [True]
     with pytest.raises(ValueError, match="at least 1"):
         pipeline.run(source, epochs=0)
+
+
+def test_weather_scenario_recomputes_derived_interactions_and_csv_sanitization():
+    from ml.northline import service
+
+    row = pd.DataFrame(
+        [
+            {
+                "rainfall": 0.0,
+                "visibility": 10000.0,
+                "temperature": 22.0,
+                "weather_condition": "clear",
+                "rain_flag": 0.0,
+                "low_visibility": 0.0,
+                "volume_capacity_ratio": 0.75,
+                "share_hcv": 0.12,
+                "peak_period": 1.0,
+                "rain_x_vc": 0.0,
+                "rain_x_hcv": 0.0,
+                "low_vis_x_peak": 0.0,
+            }
+        ]
+    )
+    updated = service._apply_weather_overrides(
+        row, {"rainfall": 15.0, "visibility": 400.0, "temperature": 16.0}
+    )
+    assert updated.iloc[0]["rain_flag"] == 1.0
+    assert updated.iloc[0]["low_visibility"] == 1.0
+    assert updated.iloc[0]["rain_x_vc"] == pytest.approx(0.75)
+    assert updated.iloc[0]["rain_x_hcv"] == pytest.approx(0.12)
+    assert updated.iloc[0]["low_vis_x_peak"] == 1.0
+    assert updated.iloc[0]["weather_condition"] == "rain"
+
+    cleared = service._apply_weather_overrides(updated, {"rainfall": 0.0, "visibility": 8000.0})
+    assert cleared.iloc[0]["rain_x_vc"] == 0.0
+    assert cleared.iloc[0]["low_vis_x_peak"] == 0.0
+    assert cleared.iloc[0]["weather_condition"] == "clear"
+
+    safe = service.sanitize_csv_frame(pd.DataFrame({"road_name": ["=SUM(A1)", "Normal"]}))
+    assert safe["road_name"].tolist() == ["'=SUM(A1)", "Normal"]

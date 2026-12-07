@@ -170,5 +170,8 @@ def test_production_configuration_fails_closed_until_secure(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/test?sslmode=require")
     monkeypatch.setenv("FLOWCAST_AUTO_MIGRATE", "false")
     assert production_issues() == []
+    monkeypatch.setenv("FLOWCAST_AUTH_RATE_LIMIT", "100")
+    assert any("throttling" in issue for issue in production_issues())
+    monkeypatch.delenv("FLOWCAST_AUTH_RATE_LIMIT")
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/test?sslmode=disable")
     assert any("TLS" in issue for issue in production_issues())

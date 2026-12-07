@@ -39,7 +39,17 @@ def sequence_preprocess(columns):
         for c in columns
         if c not in categorical
         and (
-            c.startswith(("occupancy", "share_", "vc_ratio", "volume_capacity_ratio"))
+            c.startswith(
+                (
+                    "occupancy",
+                    "share_",
+                    "vc_ratio",
+                    "volume_capacity_ratio",
+                    "target_yesterday_vc",
+                    "target_lastweek_vc",
+                    "expected_vc_from_ramp",
+                )
+            )
             or c in ("rain_flag", "low_visibility", "weekend", "peak_period", "holiday_peak")
         )
     ]

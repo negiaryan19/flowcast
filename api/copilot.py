@@ -388,7 +388,18 @@ def _call_gemini(payload: dict[str, Any], api_key: str, model: str) -> dict[str,
         with url_request.urlopen(req, timeout=25) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except url_error.HTTPError as exc:
-        raise CopilotUnavailableError(f"AI provider returned HTTP {exc.code}.") from None
+        messages = {
+            400: "AI provider rejected the request configuration. Verify GEMINI_MODEL.",
+            401: "AI provider rejected the configured credential. Replace GEMINI_API_KEY.",
+            403: (
+                "AI provider denied access. Verify that GEMINI_API_KEY is valid, the Gemini "
+                "Generative Language API is enabled, and the key restrictions allow this API."
+            ),
+            404: "Configured Gemini model is unavailable. Verify GEMINI_MODEL.",
+            429: "AI provider quota is temporarily exhausted. Retry after the quota resets.",
+        }
+        detail = messages.get(exc.code, f"AI provider returned HTTP {exc.code}.")
+        raise CopilotUnavailableError(detail) from None
     except (url_error.URLError, TimeoutError, json.JSONDecodeError):
         raise CopilotUnavailableError("Unable to reach AI provider right now.") from None
 

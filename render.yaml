@@ -3,7 +3,7 @@ services:
     name: flowcast-api
     runtime: docker
     plan: free
-    healthCheckPath: /health
+    healthCheckPath: /health/ready
     envVars:
       - key: FLOWCAST_MODEL_PATH
         value: artifacts/traffic_volume_1h.joblib

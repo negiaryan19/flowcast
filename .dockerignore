@@ -1,4 +1,4 @@
-# Only source and schema files enter the build context; artifacts train inside the image.
+# Only source, config, and schema files enter the build context; UCI artifacts install via install_model_bundle.py.
 **
 !Dockerfile
 !requirements.txt
@@ -12,3 +12,5 @@
 !ml/*.py
 !ml/northline/
 !ml/northline/*.py
+!scripts/
+!scripts/install_model_bundle.py

@@ -412,3 +412,17 @@ def test_alert_preferences_acknowledge_and_system_monitoring(
 
     monitoring = client.get("/api/v1/system/monitoring").json()
     assert monitoring["monitoring"]["monitoring_mode"] == "historical_replay"
+
+    probe_calls = 0
+    original_probe = main.auth_store.backend.probe
+
+    def tracked_probe():
+        nonlocal probe_calls
+        probe_calls += 1
+        return original_probe()
+
+    main._PROBE_CACHE.update({"key": None, "expires": 0.0, "value": None})
+    monkeypatch.setattr(main.auth_store.backend, "probe", tracked_probe)
+    assert client.get("/api/v1/system/monitoring").status_code == 200
+    assert client.get("/api/v1/system/monitoring").status_code == 200
+    assert probe_calls == 1

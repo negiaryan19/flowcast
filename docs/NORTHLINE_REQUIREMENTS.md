@@ -32,10 +32,10 @@ Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact
 
 | Dimension | PRD Target | Measured Result | Met? |
 | --- | --- | --- | --- |
-| Volume forecast accuracy | MAPE `<= 12%` | **`9.31%`, `9.44%`, `10.12%`, `10.15%`** for +30/+60/+90/+120m | **Yes** |
-| Congestion classification | Macro-F1 `>= 0.80` | `0.755–0.766` (`Heavy`/`Severe` overlap) | No (Gap) |
-| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.551–0.600` (base rate `~0.85%`) | No (Gap) |
-| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | Best sequence `61.29–65.87` vs classical `59.23–61.41` | No (Gap) |
+| Volume forecast accuracy | MAPE `<= 12%` | **`9.92%`, `10.04%`, `10.31%`, `10.65%`** for +30/+60/+90/+120m | **Yes** |
+| Congestion classification | Macro-F1 `>= 0.80` | `0.755–0.765` (`Heavy`/`Severe` overlap) | No (Gap) |
+| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.551–0.591` (base rate `~0.85%`) | No (Gap) |
+| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | Sequence wins at +30m (`62.02 < 62.12`) and +60m (`62.68 < 62.96`), but not +90/+120m | Partial |
 | Corridor inference speed | `<= 30 s` for all 25 segments | **`2.343 s`** (cold load + feature build + 25-segment h30 inference across 181,200 grid rows) | **Yes** |
 | Memory footprint | `>= 150k` rows on 16 GB RAM | **181,200 rows**, peak process RSS **`658.4 MB`** | **Yes** |
 | Reproducibility | Seeded & deterministic rerun | `seed=42`, `torch.use_deterministic_algorithms(True)`, full checksums in `manifest.json` | **Yes** |
@@ -44,7 +44,7 @@ Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact
 
 ## Honest Scope Notes & Remaining Gaps
 
-- **Unmet quantitative ML thresholds**: Congestion macro-F1 (`0.755–0.766`), rare-event accident-risk ROC-AUC (`0.551–0.600`), and sequence RMSE (`61.29–70.55`) do not surpass their PRD targets or tabular ensembles on the strict leakage-safe split.
+- **Unmet quantitative ML thresholds**: Congestion macro-F1 (`0.755–0.765`) and rare-event accident-risk ROC-AUC (`0.551–0.591`) remain below PRD targets. Sequence models beat the classical champion at 30 and 60 minutes, but not at 90 and 120 minutes, on the strict leakage-safe split.
 - **Data limitations**: `travel_time` is supplied derived data (not independent GPS ground truth); segment topology/lengths for corridor-sum ETA are not supplied; source-local timestamps lack an explicit timezone label (`Northline · assignment dataset`).
 - **Environment note**: On macOS ARM64, importing `torch` before `xgboost` caused a native `libomp` segfault when unpickling XGBoost artifacts; `ml/northline/sequence.py` and `tests/test_northline.py` now preload `xgboost` before `torch` when both are installed.
 

@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ml.northline.data import prepare
+from ml.northline.data import evaluate_cleaning_treatments, prepare
 from ml.northline.report import generate
 from ml.northline.service import DATA
 
@@ -17,6 +17,7 @@ def run(source: Path, epochs: int = 10):
     if epochs < 1:
         raise ValueError("epochs must be at least 1")
     frame, quality, rejected = prepare(source)
+    quality["causal_treatment_ablation"] = evaluate_cleaning_treatments(frame)
     DATA.mkdir(parents=True, exist_ok=True)
     frame.to_csv(DATA / "observations.csv", index=False)
     rejected.to_csv(DATA / "rejected.csv", index=False)

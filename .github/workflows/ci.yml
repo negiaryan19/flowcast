@@ -33,7 +33,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -r requirements-dev.txt
-      - run: ruff check api ml tests dashboard scripts
+      - run: ruff check api ml tests dashboard scripts notebooks
       - run: pytest
 
   frontend:
@@ -69,11 +69,16 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: python -m pip install -r requirements-dev.txt
+      - run: >-
+          python scripts/install_model_bundle.py
+          --url https://github.com/negiaryan19/flowcast/releases/download/models-v0.5.0/flowcast-models-v0.5.0.clean.tar.gz
+          --sha256 0233075ad6ffd0e16d897400bb17caa85e9e9dc20ffe86972b3cdcb31cb37422
+          --destination .
       - run: npm ci
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
-      - run: npx playwright test e2e/northline.spec.ts --grep-invert "real Northline artifacts"
+      - run: npx playwright test --grep-invert "real Northline artifacts"
         working-directory: frontend
         env:
           CI: "true"

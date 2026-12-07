@@ -124,6 +124,27 @@ test("Northline keeps selection context and handles unavailable models", async (
   );
 });
 
+test("Northline shows local-reproduction guidance cleanly when summary returns 503", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/northline/summary", (route) =>
+    route.fulfill({
+      status: 503,
+      json: { detail: "Northline data/models are not prepared locally yet" },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Explore demo workspace" }).click();
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name: "Northline corridor", exact: true })
+    .click();
+  const panel = page.getByRole("region", { name: "Northline corridor" });
+  await expect(panel.getByRole("alert")).toContainText(
+    "reproduce_northline.py",
+  );
+});
+
 test("Northline analytics, confidence, weather and exports stay in replay context", async ({
   page,
 }) => {

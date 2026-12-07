@@ -59,10 +59,10 @@ Evaluated strictly on chronological `validation` (`h=30m`, `targets_imputed=Fals
 
 | Variant | Ffill | IQR Cap | Imputed | Capped | Val MAE | Val RMSE | Val R² |
 |---|---:|---|---:|---:|---:|---:|---:|
-| `raw_missing_indicators` | 0 | No | 0 | 0 | 39.02 | 56.29 | 0.9592 |
-| `causal_ffill_gap2` | 2 | No | 31,675 | 0 | 39.90 | 57.42 | 0.9575 |
-| `iqr_capped_features` | 0 | Yes | 0 | 18,545 | 38.97 | 56.21 | 0.9593 |
-| `causal_ffill_gap2_and_iqr_cap` | 2 | Yes | 31,675 | 18,545 | 39.88 | 57.32 | 0.9577 |
+| `raw_missing_indicators` | 0 | No | 0 | 0 | 42.84 | 63.30 | 0.9484 |
+| `causal_ffill_gap2` | 2 | No | 31,675 | 0 | 43.30 | 63.45 | 0.9482 |
+| `iqr_capped_features` | 0 | Yes | 0 | 18,545 | 42.69 | 62.58 | 0.9496 |
+| `causal_ffill_gap2_and_iqr_cap` | 2 | Yes | 31,675 | 18,545 | 43.60 | 64.24 | 0.9469 |
 
 - **Validation-lowest RMSE variant**: `iqr_capped_features`.
 

@@ -222,8 +222,22 @@ class AccountStore:
                 )
 
 
+def _configured_auth_limit() -> int:
+    raw = os.getenv("FLOWCAST_AUTH_RATE_LIMIT", "").strip()
+    if (
+        raw
+        and os.getenv("FLOWCAST_ENV", "development").lower() != "production"
+        and os.getenv("FLOWCAST_DISABLE_DOTENV", "").lower() == "true"
+    ):
+        try:
+            return max(10, int(raw))
+        except ValueError:
+            return 10
+    return 10
+
+
 auth_store = AccountStore()
-attempt_limiter = AttemptLimiter(backend=auth_store.backend)
+attempt_limiter = AttemptLimiter(limit=_configured_auth_limit(), backend=auth_store.backend)
 
 
 def check_origin(request: Request) -> None:

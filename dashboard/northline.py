@@ -126,7 +126,7 @@ try:
         st.caption("Separate units: traffic volume vehicles/30 minutes; speed km/h.")
         st.download_button(
             "Export selected segment range CSV",
-            segment_tail.to_csv().encode("utf-8"),
+            service.sanitize_csv_frame(segment_tail).to_csv().encode("utf-8"),
             file_name=f"northline-{road}-recent.csv",
             mime="text/csv",
         )

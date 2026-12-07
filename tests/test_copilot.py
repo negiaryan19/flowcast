@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib import error as url_error
 
 import joblib
 import pandas as pd
@@ -33,6 +34,29 @@ def test_copilot_chat_returns_503_when_disabled(monkeypatch: pytest.MonkeyPatch)
     )
     assert response.status_code == 503
     assert "GEMINI_API_KEY" in response.json()["detail"]
+
+
+def test_gemini_permission_failure_returns_actionable_sanitized_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def denied(*_args, **_kwargs):
+        raise url_error.HTTPError(
+            "https://generativelanguage.googleapis.com/redacted",
+            403,
+            "forbidden secret-provider-detail",
+            None,
+            None,
+        )
+
+    monkeypatch.setattr(copilot.url_request, "urlopen", denied)
+    with pytest.raises(copilot.CopilotUnavailableError) as exc_info:
+        copilot._call_gemini({}, "secret-test-key", "gemini-test")
+
+    message = str(exc_info.value)
+    assert "Generative Language API" in message
+    assert "restrictions" in message
+    assert "secret-test-key" not in message
+    assert "secret-provider-detail" not in message
 
 
 def test_copilot_tools_execute_grounded_against_artifact(tmp_path: Path) -> None:
