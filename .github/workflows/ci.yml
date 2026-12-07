@@ -85,12 +85,16 @@ jobs:
         working-directory: frontend
       - run: npx playwright install --with-deps chromium firefox webkit
         working-directory: frontend
-      - run: npx playwright test --grep-invert "real Northline artifacts"
+      - run: >-
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24"
+          npx playwright test --grep-invert "real Northline artifacts"
         working-directory: frontend
         env:
           CI: "true"
           FLOWCAST_CROSS_BROWSER: "true"
           FLOWCAST_TEST_PYTHON: python
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
 
   containers:
     runs-on: ubuntu-latest
@@ -109,7 +113,7 @@ jobs:
             sleep 2
           done
           cat /tmp/ready.json
-          python -c "import json; d = json.load(open('/tmp/ready.json')); assert d['status'] == 'ready' and sorted(d['horizons']) == [1, 3, 6, 12, 24], d"
+          python -c "import json; d = json.load(open('/tmp/ready.json')); assert d['status'] == 'ready' and sorted(map(int, d['models'])) == [1, 3, 6, 12, 24] and all(v['ready'] for v in d['models'].values()), d"
           curl -sf "http://127.0.0.1:18000/api/v1/forecast/1" | grep -q "predicted_volume"
       - run: |
           docker build -t flowcast-frontend:ci --build-arg VITE_API_URL=http://127.0.0.1:18000 frontend
@@ -117,6 +121,6 @@ jobs:
           sleep 2
           curl -sf http://127.0.0.1:18080/ | grep -qi "<!doctype html"
           curl -sf http://127.0.0.1:18080/northline | grep -qi "<!doctype html"
-          curl -sI http://127.0.0.1:18080/ | grep -qi "x-content-type-options: nosniff"
+          curl -sfD - http://127.0.0.1:18080/ | grep -qi "x-content-type-options: nosniff"
       - if: always()
         run: docker rm -f flowcast-api-ci flowcast-frontend-ci || true

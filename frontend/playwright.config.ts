@@ -38,7 +38,21 @@ export default defineConfig({
     },
     ...(process.env.FLOWCAST_CROSS_BROWSER === "true"
       ? [
-          { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+          {
+            name: "firefox",
+            use: {
+              ...devices["Desktop Firefox"],
+              launchOptions: {
+                firefoxUserPrefs: {
+                  "webgl.force-enabled": true,
+                  "webgl.disabled": false,
+                  "webgl.enable-webgl2": true,
+                  "gfx.webrender.software": true,
+                  "gfx.webrender.software.opengl": true,
+                },
+              },
+            },
+          },
           { name: "webkit", use: { ...devices["Desktop Safari"] } },
         ]
       : []),
