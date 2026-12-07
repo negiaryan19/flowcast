@@ -1,14 +1,14 @@
 # FlowCast research and build roadmap
 
-Updated 3 December 2026 for a one-month Intermo internship delivery. Working deadline: 23 December 2026, one calendar month from the 23 November start. Target a complete core demo by 20 December and reserve 21–23 December for mentor feedback and submission. This replaces the earlier February delivery plan; the screenshot's February date is no longer the planning target.
+Updated 6 December 2026 for a one-month Intermo internship delivery. Working deadline: 23 December 2026, one calendar month from the 23 November start. The verified core and Northline extension are ready for mentor feedback; reserve the remaining period for mentor decisions, presentation and submission. This replaces the earlier February delivery plan.
 
-Planning assumption: one developer working roughly 25–30 focused hours per week. The committed scope proposed for mentor review is an evaluated traffic-volume forecast, FastAPI service, and interactive 3D dashboard using historical data. Congestion and travel time are conditional extensions; calibrated accident-risk prediction is outside the proposed one-month commitment unless suitable matched data and additional capacity are secured. These scope changes require mentor agreement because the original brief includes all four capabilities.
+Planning assumption: one developer working roughly 25–30 focused hours per week. The original committed core was an evaluated traffic-volume forecast, FastAPI service and interactive 3D historical dashboard. The supplied Northline assignment enabled a separate congestion, derived travel-time and accident-risk extension; its evidence and unmet targets require mentor agreement because they are not live or externally validated outputs.
 
 See [the mentor review report](MENTOR_REVIEW_REPORT.md) for a shareable project proposal and progress summary. Start with a historical demonstration; introduce live claims only after a live feed is connected and monitored.
 
 ## Current project status
 
-Readiness work continued on `codex/readiness-2026-12-03` synced with `origin/main` (`6145a16`), excluding `reports/axontra-2026-12-01/`. No PR merge into `main`, force-push, or live cloud deployment was performed.
+Readiness work was merged through PR #22 after backend, frontend and browser jobs passed. The public UCI demo is deployed on Vercel with a Render/PostgreSQL API; Northline source data and artifacts remain local. The unrelated `reports/` folder, raw datasets, local model binaries and secrets remain excluded, and no force-push was performed.
 
 | Milestone | Verified evidence | Status |
 | --- | --- | --- |
@@ -19,12 +19,13 @@ Readiness work continued on `codex/readiness-2026-12-03` synced with `origin/mai
 | P1: prediction intervals & diagnostics | Independent calibration + subgroup coverage audit; target-timestamp hourly/weekday/segment error slicing | Complete |
 | P1: anomalies, alerts, Postgres & throttling | Training-only detector reference; observed vs forecast labels; Docker Postgres 17 migrations/isolation/probe; multi-worker throttling | Complete |
 | P1: weather scenarios | Fixed context/weather-only changes; measured range warnings; owner-scoped saved context | Complete |
-| P2: verification and mentor demo | 158 backend tests (`150` unit + `5` artifact + `3` Postgres 17), 1 frontend config test, 19 Playwright tests, `npm audit`, Ruff/format/typecheck/build, clean Docker smoke test | Passing on branch |
-| Original brief / live deploy | Live data, congestion, travel time, accident risk, live Gemini call, hosted Render/Vercel deploy | Outside verified core / requires owner credentials |
+| P2: verification and mentor demo | 193 backend checks, all 12 Streamlit views, 22 Playwright workflows, `npm audit`, Ruff/format/typecheck/build and passing GitHub CI | Complete for mentor review |
+| Northline extension | 25 segments, four horizons, five outputs, analytics/export surfaces and honest threshold gaps | Complete as a historical assignment experiment |
+| Live deploy | Hosted Vercel UI and Render/PostgreSQL UCI API are operational; live feeds and a successful Gemini completion remain unavailable | Public historical demo complete; Gemini credential correction required |
 
 Random Forest is the validation-selected champion for +1h, +3h, +6h, +12h and +24h. Held-out MAE is respectively **135.71, 172.52, 189.48, 205.66 and 204.59 vehicles/hour**. See [the current model card](MODEL_CARD.md) and [evaluation snapshot](docs/evaluation-2026-12-02.json) for sample counts, exact boundaries, baseline comparisons and interval coverage.
 
-The local historical volume core is ready for mentor review. Do not infer completion of the entire original four-output brief, production readiness, or fresh GitHub CI from these local checks.
+The UCI volume core and separate Northline extension are ready for mentor review. Do not infer live traffic capability, production readiness or external-corridor accuracy from these checks.
 
 ## Research findings and product scope
 
@@ -131,18 +132,18 @@ Suggested effort budget: week 1, 25 hours; week 2, 30 hours; week 3, 30 hours; w
 
 Data decision gate on 26 November: confirm whether the mentor accepts volume forecasting as the evaluated core and conditional treatment of the other outputs. If all four are mandatory, request matched speed, route, collision and exposure data immediately and revise feasibility with the mentor; do not describe a partial implementation as full brief completion.
 
-Extension gate on 13 December: attempt congestion or travel-time estimation only if the core model, API, and 3D interaction already work, and suitable data is available. Limit extension work to four hours initially. Otherwise devote all remaining time to reliability and the report. Accident-risk prediction remains a documented research extension, not an invented output.
+The original 13 December extension gate was completed early using the supplied Northline assignment data. Congestion, supplied derived travel time and accident-risk experiments are implemented and evaluated separately from UCI. Preserve their unmet thresholds and data limitations in every presentation.
 
 All five volume horizons, historical replay, simulated vehicles and the integrated dashboard are now implemented. The date table above remains the original planning schedule; use the verified milestone table for current status. Preserve the submission buffer for mentor feedback, fresh-environment reproduction and presentation work.
 
 ## Next implementation priorities
 
-1. Obtain mentor acceptance of the historical US traffic-volume scope and current 0.5.0 evaluation.
+1. Obtain mentor acceptance of the historical UCI volume scope and the separate Northline extension, including its unmet thresholds and unconfirmed provenance/timezone.
 2. If requested and credentials are approved, verify a live Gemini response against its returned backend evidence; no paid services are enabled by this task.
-3. Reproduce installation/training on a separate clean environment before final submission. The current installed environment is verified; a new clean environment has not been created.
+3. Start Docker Desktop and complete the documented clean container build/smoke check before any deployment decision.
 4. Record a short demo and attach current screenshots, report and evaluation snapshot.
 5. Treat production database migration, account recovery, distributed rate limiting, load/security testing and deployment as a separately authorized phase.
-6. Investigate matched speed/journey/collision data only if the mentor requires the original additional prediction outputs. Do not infer them from volume.
+6. Request verified topology, timezone, provenance and independent travel-time/safety evidence if the mentor expects real-world Northline claims beyond the supplied assignment labels.
 
 ## Daily delivery rhythm
 

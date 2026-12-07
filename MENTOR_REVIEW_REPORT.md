@@ -1,12 +1,12 @@
 # FlowCast internship mentor review
 
-Core evaluation verified locally on 2–3 December 2026 and readiness refreshed on 7 December 2026 (Asia/Kolkata). The five verified artifacts are version **0.5.0-h1 / h3 / h6 / h12 / h24**. The public UCI demo is deployed on Vercel with a Render/PostgreSQL API; the current readiness fixes are still under local review on `codex/deploy-model-bundle`.
+Core evaluation was verified locally on 2–3 December 2026 and readiness was refreshed on 7 December 2026 (Asia/Kolkata). Readiness PR [#22](https://github.com/negiaryan19/flowcast/pull/22) was merged after all GitHub checks passed. The five UCI artifacts are version **0.5.0-h1 / h3 / h6 / h12 / h24**; the separate Northline artifacts are versioned **northline-1-h30 / h60 / h90 / h120**. The public UCI demo is deployed on Vercel with a Render/PostgreSQL API, and the follow-up readiness branch is `codex/deploy-model-bundle`.
 
 ## Submission scope
 
 FlowCast forecasts **hourly traffic volume, in vehicles/hour**, at the historical I-94 westbound ATR 301 corridor near Minneapolis–St Paul. It uses the UCI Metro Interstate Traffic Volume dataset from **2 October 2012 to 30 September 2018**. The UI is a historical replay, and animated 3D vehicles are simulated representations of volume. Road colors and vehicle positions are not live measured congestion or GPS traces.
 
-The existing FastAPI, React, MapLibre, account storage and model-artifact architecture are retained. The original brief's congestion, journey-time and accident-risk outputs still require suitable matched data and separate validation. Mentor acceptance of this narrower evaluated core remains necessary.
+The existing FastAPI, React, MapLibre, account storage and model-artifact architecture are retained. A separate supplied Northline assignment dataset adds 25 road segments, 30/60/90/120-minute forecasts, recorded congestion labels, supplied derived travel time and rare-event accident-risk labels. This extension is evaluated separately from UCI and is not evidence of live or citywide performance. Its volume accuracy target is met; its congestion, accident-risk and sequence-superiority targets remain unmet.
 
 ## What already worked and what changed
 
@@ -19,7 +19,7 @@ The existing FastAPI, React, MapLibre, account storage and model-artifact archit
 | Anomalies/alerts | Isolation Forest, rolling statistics, thresholds | Fit normalization on training data; attach observation timestamps/method/scores; distinguish observed anomalies from issued forecasts |
 | Monitoring | Retrospective test diagnostics and drift | Add an as-of replay window with available observations only, counts, pending labels and an insufficient-data state |
 | Weather scenarios | Numeric overrides, local persistence, rename/delete/export | Preserve forecast identity; change only weather; use measured training ranges; verify cross-account isolation; invalidate stale input results |
-| Verification | Existing backend tests and two browser workflows | 158 backend checks (150 standard + 5 artifact + 3 PostgreSQL 17), 1 frontend config test, 19 browser tests, `npm audit`, Ruff/format/typecheck/build, and clean Docker smoke test |
+| Verification | Existing backend and browser coverage | 193 backend checks collected (189 local passes + 1 opt-in Northline artifact check + 3 PostgreSQL checks), all 12 Streamlit views, 22 browser workflows, `npm audit`, Ruff/format/typecheck/build and passing GitHub CI |
 
 ## Held-out evaluation
 
@@ -44,6 +44,25 @@ Persistence, the weekly seasonal forecast and all learned candidates share the s
 | +24h | 541.02 | 296.12 | 285.45 | 204.59 | 72 |
 
 All MAE values above are vehicles/hour. A baseline is eligible to win; none won this run.
+
+## Northline extension results
+
+The Northline assignment uses a separate January–May 2025 half-hour dataset and global
+chronological 70/10/10/10 train/validation/calibration/test split. Its volume champions and
+held-out results are:
+
+| Horizon | Volume champion | MAE (veh/30 min) | RMSE | MAPE | Test samples |
+| --- | --- | ---: | ---: | ---: | ---: |
+| +30m | XGBoost | 42.41 | 62.12 | 9.92% | 15,476 |
+| +60m | HistGradientBoosting | 42.76 | 62.96 | 10.04% | 15,460 |
+| +90m | XGBoost | 43.67 | 63.24 | 10.31% | 15,420 |
+| +120m | HistGradientBoosting | 44.75 | 65.08 | 10.65% | 15,395 |
+
+Volume meets the 12% MAPE target. Congestion macro-F1 is 0.755–0.765 versus the 0.80 target,
+and accident-risk ROC-AUC is 0.551–0.591 versus the 0.75 target. Sequence models narrowly beat
+the tabular champions at 30 and 60 minutes, but not at 90 and 120 minutes, so the all-horizon
+sequence-superiority goal is unmet. Supplied travel time is a derived label rather than independent GPS
+ground truth. Full target/model tables are in [the Northline model cards](docs/NORTHLINE_MODEL_CARDS.md).
 
 ## Evaluation integrity and uncertainty
 
@@ -73,7 +92,7 @@ Run from the repository root unless noted:
 FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= FLOWCAST_VERIFY_ARTIFACTS=true \
 /Users/aryannegi/.venvs/flowcast/bin/python -m pytest tests -ra
 
-/Users/aryannegi/.venvs/flowcast/bin/ruff check api ml tests utils
+/Users/aryannegi/.venvs/flowcast/bin/ruff check api ml tests dashboard scripts
 
 cd frontend
 npm audit --audit-level=high
@@ -84,9 +103,9 @@ npm run build
 npm run test:e2e
 ```
 
-The backend run passes **155 tests** (`150` standard + `5` opt-in real-artifact checks, with `3` PostgreSQL integration tests skipped unless `FLOWCAST_TEST_DATABASE_URL` points to a disposable PostgreSQL instance, where all **158** pass). Playwright passes **19 tests** using local Chrome alongside `node --test tests/config.test.mjs`, Ruff, Prettier, `npm audit`, TypeScript, and clean-context Docker verification (`PORT=10000`).
+The complete local run collected **193 backend tests**: **189 passed** with one opt-in Northline real-artifact check and the three disposable-PostgreSQL checks skipped in the default run. The Northline check passed separately with `FLOWCAST_VERIFY_NORTHLINE=true`, and the PostgreSQL checks passed in GitHub CI. Playwright passed **22 workflows** with one opt-in real-Northline workflow skipped in the default isolated run, and Streamlit `AppTest` rendered all **12 views**. Ruff, Prettier, `npm audit`, TypeScript, the Vite configuration test and production build passed. Docker packaging was reviewed, but a fresh local container build remains unverified because Docker Desktop was stopped.
 
-Pinning `httpx2==2.17.1` resolves Starlette's `TestClient` `httpx` deprecation warning; one upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` remains unmasked, and Vite reports an expected lazy `MapLibre` chunk size advisory (`TrafficMap` chunk `299.62 kB` gzip). Neither indicates a functional failure.
+Pinning `httpx2==2.17.1` resolves Starlette's `TestClient` `httpx` deprecation warning; one upstream Starlette `anyio.abc.BlockingPortal` `DeprecationWarning` remains unmasked, and Vite reports an expected lazy `MapLibre` chunk size advisory (`TrafficMap` chunk about `298 kB` gzip). Neither indicates a functional failure.
 
 To reproduce all five artifacts, using the already downloaded dataset:
 
@@ -120,19 +139,20 @@ VITE_API_URL=http://localhost:8000 npm run dev -- --host localhost --port 5173 -
 
 Open http://localhost:5173 and choose **Explore demo workspace**; API documentation is at http://localhost:8000/docs. Use the same hostname consistently for cookies. If those ports already serve an older demo, stop that specific terminal process before starting the new version. Other machines can replace the absolute Python path with their activated environment's `python`. No dependency reinstall or retraining is needed for this prepared workspace.
 
-Five-minute mentor walkthrough:
+Seven-minute mentor walkthrough:
 
 1. Open Overview. State geography, historical period, units and simulated vehicle behavior.
 2. Change to +3h or +24h, select an earlier replay timestamp, and compare the forecast with its recorded target observation. Show issued time, target time and model version.
 3. Switch 80/90/95% prediction intervals and open SHAP. Explain that sensitivity is a different analysis and neither establishes causation.
 4. Open Model lab, show validation-selected candidates and held-out metrics, then change rainfall in the scenario tool. Read baseline, simulated estimate and difference. Sign in locally to save and rename a scenario if desired.
 5. Show observed anomaly timestamps, forecast-based alerts and the monitoring window. Open Copilot and explain that the server key is present, but the live provider currently denies it with HTTP `403`. The dashboard continues working, and automated tests verify tool grounding, context binding, sanitized failures and ungrounded-answer rejection.
+6. Open Northline corridor. Show its 25-segment replay, four horizons, congestion heatmap, road comparison, model evidence, interval calibration, weather associations and exports. State the unmet congestion/risk/sequence thresholds and unconfirmed source timezone/provenance.
 
 ## Progress and remaining work
 
 **P0: complete locally** for evaluation, canonical replay/explanations and grounded Copilot logic. **P1: complete locally** for calibrated intervals, observed anomaly alerts, as-of monitoring and context-preserving weather scenarios. **P2: local tests, normal workflow, reproduction documentation and public UCI deployment complete**; a successful live Gemini completion still requires a corrected credential/API configuration.
 
-This is ready for a mentor review of the historical volume-forecasting core. It is not proof that every item of the original four-output brief or a production deployment is complete. A percentage would hide that scope distinction.
+This is ready for mentor review of both the historical UCI volume benchmark and the separately evaluated Northline multi-output assignment. It is not proof of live traffic capability, external-corridor generalization or full production readiness. A percentage would hide those scope distinctions.
 
 Known limits and unverified work:
 
@@ -142,6 +162,6 @@ Known limits and unverified work:
 - Source times are naive local wall-clock values. Daylight-saving ambiguity is not resolved to UTC. An hourly observation is assumed available at its timestamp; real feed latency would require an additional availability delay.
 - Training-range weather warnings identify unsupported values, including zero-variance snow; what-if deltas are model estimates, not causal effects.
 - Map tiles need network access. The lazy-loaded MapLibre chunk (~300 kB gzip) and upstream Starlette `BlockingPortal` warning remain minor maintenance items. No full performance, penetration or cross-browser certification is claimed.
-- New external holdouts, other corridors, live feeds, speed/congestion, journey time and accident risk remain outside the validated model scope.
+- New external holdouts, other real corridors and live feeds remain outside the validated scope. Northline congestion, supplied travel time and accident-risk outputs are historical assignment experiments with the limitations and unmet thresholds documented above.
 
-Remaining release actions require owner credentials/approvals (`GEMINI_API_KEY`, managed PostgreSQL/Render/Vercel secrets, PR review/merge authorization). See [manual tasks](docs/MANUAL_TASKS.md).
+Remaining release actions require owner credentials/approvals (`GEMINI_API_KEY`, managed PostgreSQL/Render/Vercel secrets, follow-up documentation review and deployment authorization). See [manual tasks](docs/MANUAL_TASKS.md).

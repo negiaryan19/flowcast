@@ -10,7 +10,7 @@ Run from the repository root unless noted:
 FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= FLOWCAST_VERIFY_ARTIFACTS=true \
 /Users/aryannegi/.venvs/flowcast/bin/python -m pytest tests -ra
 
-/Users/aryannegi/.venvs/flowcast/bin/ruff check api ml tests utils
+/Users/aryannegi/.venvs/flowcast/bin/ruff check api ml tests dashboard scripts
 
 cd frontend
 npm audit --audit-level=high
