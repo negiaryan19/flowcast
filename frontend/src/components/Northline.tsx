@@ -101,6 +101,7 @@ type WeatherResponse = {
 
 export function Northline() {
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [summaryError, setSummaryError] = useState("");
   const [road, setRoad] = useState("NL-001");
   const [horizon, setHorizon] = useState(30);
   const [issue, setIssue] = useState("");
@@ -117,15 +118,21 @@ export function Northline() {
     const controller = new AbortController();
     request<Summary>("/api/v1/northline/summary", { signal: controller.signal })
       .then((value) => {
+        if (controller.signal.aborted) return;
         setSummary(value);
+        setSummaryError("");
         if (value.segments.length) setRoad(value.segments[0].road_id);
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
+        if (!controller.signal.aborted) {
+          setSummaryError(e.message);
+          setLoading(false);
+        }
       });
     return () => controller.abort();
   }, []);
   useEffect(() => {
+    if (!summary) return;
     const controller = new AbortController();
     setLoading(true);
     setForecast(null);
@@ -160,7 +167,23 @@ export function Northline() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [road, horizon, issue]);
+  }, [summary, road, horizon, issue]);
+  if (summaryError) {
+    return (
+      <section
+        className="panel northline-panel"
+        aria-label="Northline corridor"
+      >
+        <h2>Northline corridor · 25 segments</h2>
+        <p role="alert">
+          {summaryError}. Assignment CSVs and generated Northline artifacts stay
+          local outside cloud builds; prepare them locally with{" "}
+          <code>python scripts/reproduce_northline.py --source PATH</code> or
+          inspect UCI I-94 forecasts in Overview.
+        </p>
+      </section>
+    );
+  }
   return (
     <section className="panel northline-panel" aria-label="Northline corridor">
       <h2>Northline corridor · 25 segments</h2>
@@ -1004,7 +1027,11 @@ function NorthlineDetails({ forecast }: { forecast: Forecast }) {
                       <th>
                         {name.replaceAll("_", " ")} ({target.units})
                       </th>
-                      <td>{target.forecast.toFixed(2)}</td>
+                      <td>
+                        {typeof target.forecast === "number"
+                          ? target.forecast.toFixed(2)
+                          : String(target.forecast)}
+                      </td>
                       <td>{target.scenario!.simulated.toFixed(2)}</td>
                       <td>{target.scenario!.difference.toFixed(2)}</td>
                     </tr>

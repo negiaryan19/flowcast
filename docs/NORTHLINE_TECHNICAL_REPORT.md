@@ -46,14 +46,14 @@ sequence test score uses the same eligible cohort as the classical volume benchm
 
 ## Measured results
 
-Volume MAPE is 9.31–10.15%, meeting the PRD's 12% goal. Congestion macro-F1 is 0.755–0.766 against
-the 0.80 target. Accident-risk ROC-AUC is 0.551–0.600 against the 0.75 target; its 0.85% base rate
-makes positive-class performance especially limited. Best sequence RMSE is 61.29–65.87, while the
-classical champions reach 59.23–61.41, so the DL superiority goal is not met. These gaps remain
-visible in the product and report.
+Volume MAPE is 9.92–10.65%, meeting the PRD's 12% goal. Congestion macro-F1 is 0.755–0.765 against
+the 0.80 target. Accident-risk ROC-AUC is 0.551–0.591 against the 0.75 target; its 0.85% base rate
+makes positive-class performance especially limited. Sequence models beat the classical champion
+at 30 and 60 minutes, but remain behind at 90 and 120 minutes. These gaps remain visible in the
+product and report.
 
 Independent calibration supplies 80/90/95% regression prediction intervals. Volume's empirical 90%
-coverage is 88.73–89.21%; intervals are slightly under-covered. Detailed subgroup errors, residual
+coverage is 88.52–88.94%; intervals are slightly under-covered. Detailed subgroup errors, residual
 plots, confusion matrices and risk operating points are in
 [NORTHLINE_ERROR_ANALYSIS.md](NORTHLINE_ERROR_ANALYSIS.md).
 

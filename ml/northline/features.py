@@ -204,6 +204,26 @@ def build_features(
             features.append(name)
     result = result.copy()
     steps = horizon_minutes // 30 + 1
+    if 48 - steps < 1:
+        raise ValueError("Target-aligned diurnal lag requires at least 1 step of lookback")
+    # Target-aligned same-hour lags from >=21.5h / ~7d before issue_time are strictly past-only.
+    diurnal = pd.DataFrame(
+        {
+            "target_yesterday_volume": sensor_group["traffic_volume"].shift(48 - steps),
+            "target_yesterday_speed": sensor_group["avg_speed"].shift(48 - steps),
+            "target_yesterday_vc": vc_group.shift(48 - steps),
+            "target_lastweek_volume": sensor_group["traffic_volume"].shift(336 - steps),
+            "target_lastweek_speed": sensor_group["avg_speed"].shift(336 - steps),
+            "target_lastweek_vc": vc_group.shift(336 - steps),
+            "diurnal_vc_ramp": vc_group.shift(48 - steps) - vc_group.shift(48),
+        },
+        index=result.index,
+    )
+    diurnal["expected_vc_from_ramp"] = (
+        result["volume_capacity_ratio"] + diurnal["diurnal_vc_ramp"]
+    )
+    result = pd.concat([result, diurnal], axis=1)
+    features += list(diurnal.columns)
     for column in TARGETS:
         raw_column = "accident_count" if column == "accident_risk" else column
         target = group[raw_column].shift(-steps)

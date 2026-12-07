@@ -21,26 +21,26 @@ outside Git; source hashes and artifact hashes are recorded in the local manifes
 
 | Horizon | Target | Champion | Held-out test evidence |
 |---:|---|---|---|
-| 30 | Volume | Random Forest | MAE 40.10, RMSE 59.23, R² 0.958, MAPE 9.31%, n=15,476 |
-| 60 | Volume | Random Forest | MAE 40.48, RMSE 59.38, R² 0.958, MAPE 9.44%, n=15,460 |
-| 90 | Volume | HistGradientBoosting | MAE 42.49, RMSE 60.95, R² 0.955, MAPE 10.12%, n=15,420 |
-| 120 | Volume | HistGradientBoosting | MAE 42.68, RMSE 61.41, R² 0.955, MAPE 10.15%, n=15,395 |
-| 30 | Speed | HistGradientBoosting | MAE 2.744 km/h, RMSE 3.576, R² 0.907 |
-| 60 | Speed | XGBoost | MAE 2.765 km/h, RMSE 3.598, R² 0.906 |
-| 90 | Speed | XGBoost | MAE 2.779 km/h, RMSE 3.613, R² 0.905 |
-| 120 | Speed | HistGradientBoosting | MAE 2.745 km/h, RMSE 3.571, R² 0.907 |
-| 30 | Travel time | Random Forest | MAE 0.444 min, RMSE 1.089, R² 0.838 |
-| 60 | Travel time | Random Forest | MAE 0.445 min, RMSE 1.094, R² 0.836 |
-| 90 | Travel time | Random Forest | MAE 0.445 min, RMSE 1.080, R² 0.841 |
-| 120 | Travel time | Random Forest | MAE 0.447 min, RMSE 1.081, R² 0.841 |
-| 30 | Congestion | Balanced HistGradientBoosting | Macro-F1 0.766, n=16,596 |
-| 60 | Congestion | HistGradientBoosting | Macro-F1 0.757, n=16,572 |
-| 90 | Congestion | Balanced Random Forest | Macro-F1 0.755, n=16,542 |
-| 120 | Congestion | Balanced HistGradientBoosting | Macro-F1 0.765, n=16,527 |
-| 30 | Accident risk | HistGradientBoosting | ROC-AUC 0.590, PR-AUC 0.018, Brier 0.01066 |
-| 60 | Accident risk | XGBoost | ROC-AUC 0.600, PR-AUC 0.019, Brier 0.01061 |
-| 90 | Accident risk | Random Forest | ROC-AUC 0.551, PR-AUC 0.014, Brier 0.01047 |
-| 120 | Accident risk | Random Forest | ROC-AUC 0.572, PR-AUC 0.017, Brier 0.01059 |
+| 30 | Volume | XGBoost | MAE 42.41, RMSE 62.12, R² 0.954, MAPE 9.92%, n=15,476 |
+| 60 | Volume | HistGradientBoosting | MAE 42.76, RMSE 62.96, R² 0.952, MAPE 10.04%, n=15,460 |
+| 90 | Volume | XGBoost | MAE 43.67, RMSE 63.24, R² 0.952, MAPE 10.31%, n=15,420 |
+| 120 | Volume | HistGradientBoosting | MAE 44.75, RMSE 65.08, R² 0.949, MAPE 10.65%, n=15,395 |
+| 30 | Speed | Random Forest | MAE 2.730 km/h, RMSE 3.550, R² 0.908 |
+| 60 | Speed | Random Forest | MAE 2.763 km/h, RMSE 3.593, R² 0.906 |
+| 90 | Speed | XGBoost | MAE 2.866 km/h, RMSE 3.713, R² 0.900 |
+| 120 | Speed | XGBoost | MAE 2.870 km/h, RMSE 3.721, R² 0.899 |
+| 30 | Travel time | Random Forest | MAE 0.453 min, RMSE 1.108, R² 0.832 |
+| 60 | Travel time | Random Forest | MAE 0.453 min, RMSE 1.104, R² 0.833 |
+| 90 | Travel time | Random Forest | MAE 0.455 min, RMSE 1.090, R² 0.838 |
+| 120 | Travel time | Random Forest | MAE 0.462 min, RMSE 1.105, R² 0.834 |
+| 30 | Congestion | HistGradientBoosting | Macro-F1 0.764, n=16,596 |
+| 60 | Congestion | HistGradientBoosting | Macro-F1 0.755, n=16,572 |
+| 90 | Congestion | HistGradientBoosting | Macro-F1 0.765, n=16,542 |
+| 120 | Congestion | HistGradientBoosting | Macro-F1 0.762, n=16,527 |
+| 30 | Accident risk | Balanced HistGradientBoosting | ROC-AUC 0.583, PR-AUC 0.016, Brier 0.01066 |
+| 60 | Accident risk | XGBoost | ROC-AUC 0.591, PR-AUC 0.018, Brier 0.01062 |
+| 90 | Accident risk | Logistic Regression | ROC-AUC 0.551, PR-AUC 0.017, Brier 0.01047 |
+| 120 | Accident risk | XGBoost | ROC-AUC 0.572, PR-AUC 0.017, Brier 0.01059 |
 
 Volume meets the PRD MAPE goal. Congestion and risk do not meet their PRD thresholds. Accident
 windows are about 0.85% of known windows, so PR-AUC, calibration and positive-class recall must
@@ -56,14 +56,14 @@ only inside the already observed input window; the TCN is left-padded and causal
 
 | Horizon | Best sequence by test RMSE | Sequence RMSE | Classical RMSE | Sequence wins? |
 |---:|---|---:|---:|---|
-| 30 | BiLSTM | 61.29 | 59.23 | No |
-| 60 | BiLSTM | 61.69 | 59.38 | No |
-| 90 | TCN | 65.87 | 60.95 | No |
-| 120 | Multi-task LSTM | 65.04 | 61.41 | No |
+| 30 | LSTM | 62.02 | 62.12 | Yes |
+| 60 | TCN | 62.68 | 62.96 | Yes |
+| 90 | TCN | 64.49 | 63.24 | No |
+| 120 | TCN | 65.38 | 65.08 | No |
 
-The sequence models satisfy the implementation and fair-cohort benchmark requirements. They do
-not satisfy the PRD goal of beating the strongest tabular model. Serving continues to use the
-validation-selected classical champions.
+The sequence models satisfy the implementation and fair-cohort benchmark requirements and beat the
+classical champion at 30 and 60 minutes. They remain behind at 90 and 120 minutes. Serving continues
+to use the validation-selected classical champions.
 
 ## Intended use and limitations
 

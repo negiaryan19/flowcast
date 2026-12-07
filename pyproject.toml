@@ -15,6 +15,7 @@ dependencies = [
   "pandas==2.3.3",
   "psycopg[binary]==3.3.9",
   "python-dotenv==1.2.4",
+  "PyYAML==6.0.4",
   "scikit-learn==1.7.2",
   "shap==0.51.0",
   "uvicorn[standard]==0.38.0",
@@ -23,8 +24,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "httpx2==2.17.1",
+  "matplotlib==3.11.2",
   "pytest==9.0.3",
   "ruff==0.14.6",
+  "streamlit==1.68.0",
 ]
 
 [tool.setuptools.packages.find]

@@ -1,7 +1,7 @@
 """Northline read-only historical analytics routes; no public retraining or uploads."""
 
 from enum import IntEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
@@ -101,11 +101,13 @@ def scenario(
     temperature: float = Query(ge=-60, le=60),
     rainfall: float = Query(ge=0, le=300),
     visibility: float = Query(ge=0, le=100000),
+    weather_condition: Literal["clear", "cloudy", "rain", "fog"] | None = None,
 ):
-    return run(
-        service.forecast,
-        road_id,
-        horizon,
-        issue_time,
-        {"temperature": temperature, "rainfall": rainfall, "visibility": visibility},
-    )
+    payload: dict[str, float | str] = {
+        "temperature": temperature,
+        "rainfall": rainfall,
+        "visibility": visibility,
+    }
+    if weather_condition is not None:
+        payload["weather_condition"] = weather_condition
+    return run(service.forecast, road_id, horizon, issue_time, payload)

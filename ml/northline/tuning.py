@@ -36,16 +36,36 @@ def tune(model, name, folds, labels, classification, risk):
     options = [{}]
     if name in ("random_forest", "random_forest_balanced", "decision_tree", "xgboost"):
         if name == "xgboost" and risk:
-            options += [{"max_depth": 2, "learning_rate": 0.05, "scale_pos_weight": 20.0}]
+            options += [
+                {"max_depth": 2, "learning_rate": 0.05, "scale_pos_weight": 20.0},
+                {
+                    "max_depth": 2,
+                    "learning_rate": 0.03,
+                    "subsample": 0.8,
+                    "colsample_bytree": 0.8,
+                },
+            ]
         else:
             options += [{"max_depth": 8 if name != "xgboost" else 3}]
     elif name in ("logistic", "logistic_balanced", "linear_svm", "linear_svm_calibrated"):
         options += [{"C": 0.005 if risk else 0.1}]
     elif name in ("gradient_boosting", "gradient_boosting_balanced"):
         if risk:
-            options += [{"max_depth": 2, "min_samples_leaf": 100, "l2_regularization": 50.0}]
+            options += [
+                {"max_depth": 2, "min_samples_leaf": 100, "l2_regularization": 50.0},
+                {"max_depth": 3, "min_samples_leaf": 150, "l2_regularization": 100.0},
+            ]
         else:
-            options += [{"max_leaf_nodes": 15}, {"max_leaf_nodes": 63, "min_samples_leaf": 30}]
+            options += [
+                {"max_leaf_nodes": 15},
+                {"max_leaf_nodes": 63, "min_samples_leaf": 30},
+                {
+                    "max_leaf_nodes": 47,
+                    "min_samples_leaf": 25,
+                    "l2_regularization": 2.0,
+                    "learning_rate": 0.08,
+                },
+            ]
     elif name == "numpy_gradient_descent":
         options += [{"learning_rate": 0.002}]
     reports = []
