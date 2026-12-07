@@ -102,6 +102,7 @@ type WeatherResponse = {
 export function Northline() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [summaryError, setSummaryError] = useState("");
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
   const [road, setRoad] = useState("NL-001");
   const [horizon, setHorizon] = useState(30);
   const [issue, setIssue] = useState("");
@@ -116,12 +117,22 @@ export function Northline() {
   const [exportError, setExportError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
+    setSummary(null);
+    setSummaryError("");
     request<Summary>("/api/v1/northline/summary", { signal: controller.signal })
       .then((value) => {
         if (controller.signal.aborted) return;
         setSummary(value);
         setSummaryError("");
-        if (value.segments.length) setRoad(value.segments[0].road_id);
+        if (value.segments.length) {
+          setRoad((prev) =>
+            value.segments.some((item) => item.road_id === prev)
+              ? prev
+              : value.segments[0].road_id,
+          );
+        } else {
+          setLoading(false);
+        }
       })
       .catch((e) => {
         if (!controller.signal.aborted) {
@@ -130,9 +141,9 @@ export function Northline() {
         }
       });
     return () => controller.abort();
-  }, []);
+  }, [summaryAttempt]);
   useEffect(() => {
-    if (!summary) return;
+    if (!summary || summary.segments.length === 0) return;
     const controller = new AbortController();
     setLoading(true);
     setForecast(null);
@@ -175,12 +186,43 @@ export function Northline() {
         aria-label="Northline corridor"
       >
         <h2>Northline corridor · 25 segments</h2>
-        <p role="alert">
-          {summaryError}. Assignment CSVs and generated Northline artifacts stay
-          local outside cloud builds; prepare them locally with{" "}
-          <code>python scripts/reproduce_northline.py --source PATH</code> or
-          inspect UCI I-94 forecasts in Overview.
-        </p>
+        <div role="alert" className="northline-unavailable">
+          <p>
+            {summaryError}. Assignment CSVs and generated Northline artifacts
+            stay local outside cloud builds; prepare them locally with{" "}
+            <code>python scripts/reproduce_northline.py --source PATH</code> or
+            inspect UCI I-94 forecasts in Overview.
+          </p>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setSummaryAttempt((count) => count + 1)}
+          >
+            Retry availability
+          </button>
+        </div>
+      </section>
+    );
+  }
+  if (!summary) {
+    return (
+      <section
+        className="panel northline-panel"
+        aria-label="Northline corridor"
+      >
+        <h2>Northline corridor · 25 segments</h2>
+        <p role="status">Checking Northline corridor availability…</p>
+      </section>
+    );
+  }
+  if (summary.segments.length === 0) {
+    return (
+      <section
+        className="panel northline-panel"
+        aria-label="Northline corridor"
+      >
+        <h2>Northline corridor · 25 segments</h2>
+        <p role="status">No Northline segments are available in this build.</p>
       </section>
     );
   }
@@ -320,9 +362,12 @@ export function Northline() {
                         {target.prediction_intervals["0.9"]
                           ?.map((value) => value.toFixed(1))
                           .join(" – ") ??
-                          (target.class_probabilities
-                            ? `Largest class probability: ${(100 * Math.max(...target.class_probabilities)).toFixed(1)}% (uncalibrated)`
-                            : "Not a regression interval")}
+                          (name === "accident_risk" &&
+                          typeof target.forecast === "number"
+                            ? `Calibrated risk probability: ${(100 * target.forecast).toFixed(2)}% (Platt scaled)`
+                            : target.class_probabilities
+                              ? `Largest class probability: ${(100 * Math.max(...target.class_probabilities)).toFixed(1)}% (uncalibrated)`
+                              : "Not a regression interval")}
                       </td>
                       <td>
                         {target.model} · {target.model_version}
@@ -353,24 +398,32 @@ export function Northline() {
         )}
         <details>
           <summary>Recent recorded observations (latest 48 windows)</summary>
-          <table>
-            <thead>
-              <tr>
-                <th>Window start</th>
-                <th>Vehicles / 30 min</th>
-                <th>Speed km/h</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map((row) => (
-                <tr key={row.timestamp}>
-                  <td>{row.timestamp}</td>
-                  <td>{row.traffic_volume ?? "Missing"}</td>
-                  <td>{row.avg_speed ?? "Missing"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {history.length === 0 ? (
+            <p role="status">
+              No recorded observations available for this segment.
+            </p>
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Window start</th>
+                    <th>Vehicles / 30 min</th>
+                    <th>Speed km/h</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((row) => (
+                    <tr key={row.timestamp}>
+                      <td>{row.timestamp}</td>
+                      <td>{row.traffic_volume ?? "Missing"}</td>
+                      <td>{row.avg_speed ?? "Missing"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </details>
       </div>
     </section>
@@ -428,32 +481,36 @@ function NorthlineNetworkView({
           {weather.interpretation}. Values compare recorded windows and do not
           estimate a causal effect.
         </p>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Weather</th>
-                <th>Recorded windows</th>
-                <th>Mean vehicles / 30 min</th>
-                <th>Mean speed km/h</th>
-                <th>Mean travel min</th>
-                <th>Mean rainfall mm</th>
-              </tr>
-            </thead>
-            <tbody>
-              {weather.rows.map((row) => (
-                <tr key={row.weather_condition}>
-                  <th>{row.weather_condition}</th>
-                  <td>{row.recorded_windows.toLocaleString()}</td>
-                  <td>{row.mean_volume.toFixed(1)}</td>
-                  <td>{row.mean_speed.toFixed(1)}</td>
-                  <td>{row.mean_travel_minutes.toFixed(2)}</td>
-                  <td>{row.mean_rainfall.toFixed(2)}</td>
+        {weather.rows.length === 0 ? (
+          <p role="status">No recorded weather rows match this date range.</p>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Weather</th>
+                  <th>Recorded windows</th>
+                  <th>Mean vehicles / 30 min</th>
+                  <th>Mean speed km/h</th>
+                  <th>Mean travel min</th>
+                  <th>Mean rainfall mm</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {weather.rows.map((row) => (
+                  <tr key={row.weather_condition}>
+                    <th>{row.weather_condition}</th>
+                    <td>{row.recorded_windows.toLocaleString()}</td>
+                    <td>{row.mean_volume.toFixed(1)}</td>
+                    <td>{row.mean_speed.toFixed(1)}</td>
+                    <td>{row.mean_travel_minutes.toFixed(2)}</td>
+                    <td>{row.mean_rainfall.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     );
   }
@@ -463,36 +520,48 @@ function NorthlineNetworkView({
       <section aria-labelledby="northline-comparison-title">
         <h3 id="northline-comparison-title">Recorded road comparison</h3>
         <p>Descriptive measurements for the selected replay day.</p>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Road</th>
-                <th>Mean vehicles / 30 min</th>
-                <th>Mean speed km/h</th>
-                <th>Mean travel min</th>
-                <th>Incident windows</th>
-                <th>Recorded windows</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.road_id}>
-                  <th>{row.road_name}</th>
-                  <td>{row.mean_volume.toFixed(1)}</td>
-                  <td>{row.mean_speed.toFixed(1)}</td>
-                  <td>{row.mean_travel_minutes.toFixed(2)}</td>
-                  <td>{row.incident_windows}</td>
-                  <td>{row.recorded_windows}</td>
+        {rows.length === 0 ? (
+          <p role="status">No recorded road rows match this date range.</p>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Road</th>
+                  <th>Mean vehicles / 30 min</th>
+                  <th>Mean speed km/h</th>
+                  <th>Mean travel min</th>
+                  <th>Incident windows</th>
+                  <th>Recorded windows</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.road_id}>
+                    <th>{row.road_name}</th>
+                    <td>{row.mean_volume.toFixed(1)}</td>
+                    <td>{row.mean_speed.toFixed(1)}</td>
+                    <td>{row.mean_travel_minutes.toFixed(2)}</td>
+                    <td>{row.incident_windows}</td>
+                    <td>{row.recorded_windows}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     );
   }
   const rows = (result as HeatmapResponse).rows;
+  if (rows.length === 0) {
+    return (
+      <section aria-labelledby="northline-heatmap-title">
+        <h3 id="northline-heatmap-title">Recorded congestion heatmap</h3>
+        <p role="status">No recorded congestion rows match this date range.</p>
+      </section>
+    );
+  }
   const timestamps = [...new Set(rows.map((row) => row.timestamp))];
   const roads = [...new Set(rows.map((row) => row.road_id))];
   const cells = new Map(
@@ -792,7 +861,7 @@ function NorthlineModelView({
           </thead>
           <tbody>
             {Object.entries(evaluation.targets).map(([name, target]) => {
-              const test = target.candidates[target.champion].test;
+              const test = target.candidates[target.champion]?.test ?? {};
               return (
                 <tr key={name}>
                   <th>{name.replaceAll("_", " ")}</th>

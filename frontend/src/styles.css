@@ -694,6 +694,11 @@ button svg {
   padding: 24px;
   min-width: 0;
 }
+.northline-unavailable {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
 .northline-panel .toolbar {
   display: flex;
   flex-wrap: wrap;

@@ -10,7 +10,7 @@ For a selected row use `?horizon=3&target_time=2018-09-30T23%3A00%3A00` (only if
 
 ## Health, metadata and monitoring
 
-- `GET /health`: service version 0.3.0, model readiness and configured database backend. HTTP 200 can contain `status=degraded`; this is not a live database connectivity probe.
+- `GET /health`: service version 0.4.0, model readiness and configured database backend. HTTP 200 can contain `status=degraded`; this is not a live database connectivity probe.
 - `GET /api/v1/model?horizon=1`: source/units, model version/name, supported/available horizons, evaluation metrics for all candidates, split periods/counts, interval calibration/test coverage/width, diagnostics, global importance, data quality and artifact size.
 - `GET /api/v1/system/monitoring?horizon=1&target_time=...`: selected identity and `replay_window` (`as_of`, start/end, issued/sample/pending counts, minimum samples, status, MAE/RMSE/WAPE). Observed errors include only targets available by issue time. Full training-versus-test drift is separately labeled retrospective, not an as-of estimate. Configured storage/provider state is not proof of network connectivity.
 

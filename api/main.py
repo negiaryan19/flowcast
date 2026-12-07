@@ -68,7 +68,7 @@ DEFAULT_MODEL_PATH = ROOT / "artifacts" / "traffic_volume_1h.joblib"
 class HealthResponse(BaseModel):
     status: str
     model_ready: bool
-    service_version: str = "0.3.0"
+    service_version: str = "0.4.0"
     model_version: str | None = None
     model_loaded_at: str | None = None
     database_backend: str = "sqlite"
@@ -376,7 +376,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="FlowCast API",
-    version="0.3.0",
+    version="0.4.0",
     description="Historical traffic-volume forecasts for 1, 3, 6, 12 and 24 hours.",
     lifespan=lifespan,
 )
@@ -941,7 +941,7 @@ def system_monitoring(horizon: int = 1, target_time: str | None = None) -> dict[
         else artifact.get("artifact_size_kb")
     )
     return {
-        "service_version": "0.3.0",
+        "service_version": "0.4.0",
         "database_backend": auth_store.backend_name,
         "database": _cached_database_probe(),
         "copilot_configured": copilot_configured(),
