@@ -48,6 +48,7 @@ def score_anomalies(
     if scale is None or scale <= 0:
         raise ValueError("Anomaly scoring requires a positive training volume scale")
     has_mean_24h = "volume_mean_24h" in features.columns
+    has_mean_6h = "volume_mean_6h" in features.columns
     results: list[dict[str, Any]] = []
     for idx, (row, score, label) in enumerate(
         zip(matrix.to_dict("records"), normality, labels, strict=True)
@@ -57,18 +58,26 @@ def score_anomalies(
             if has_mean_24h
             else float(reference.get("volume_now", 0.0))
         )
-        z_score = round((float(row["volume_now"]) - baseline_24h) / scale, 2)
+        baseline_6h = float(features["volume_mean_6h"].iloc[idx]) if has_mean_6h else baseline_24h
+        volume_now = float(row["volume_now"])
+        z_score = round((volume_now - baseline_24h) / scale, 2)
+        step_change_pct = (
+            round((volume_now - baseline_6h) / baseline_6h * 100, 1) if baseline_6h > 0 else 0.0
+        )
         is_if_anomaly = bool(label == -1)
         is_z_anomaly = abs(z_score) >= 2.5
-        is_anomaly = is_if_anomaly or is_z_anomaly
-        if is_if_anomaly and is_z_anomaly:
-            method = "isolation_forest+z_score"
-        elif is_if_anomaly:
-            method = "isolation_forest"
-        elif is_z_anomaly:
-            method = "z_score"
-        else:
-            method = "normal"
+        is_sudden_drop = has_mean_6h and baseline_6h >= 500.0 and step_change_pct <= -45.0
+        is_anomaly = is_if_anomaly or is_z_anomaly or is_sudden_drop
+        methods = [
+            name
+            for name, active in (
+                ("isolation_forest", is_if_anomaly),
+                ("z_score", is_z_anomaly),
+                ("sudden_drop", is_sudden_drop),
+            )
+            if active
+        ]
+        method = "+".join(methods) if methods else "normal"
 
         deviation = sorted(
             (
@@ -84,13 +93,18 @@ def score_anomalies(
             reverse=True,
         )[:3]
         severity = (
-            "high" if score < -0.1 or abs(z_score) >= 3.2 else "medium" if is_anomaly else "none"
+            "high"
+            if score < -0.1 or abs(z_score) >= 3.2 or (is_sudden_drop and step_change_pct <= -60.0)
+            else "medium"
+            if is_anomaly
+            else "none"
         )
         results.append(
             {
                 "is_anomaly": is_anomaly,
                 "normality_score": round(float(score), 4),
                 "z_score": z_score,
+                "step_change_pct": step_change_pct,
                 "method": method,
                 "severity": severity,
                 "signals": deviation,

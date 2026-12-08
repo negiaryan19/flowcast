@@ -93,7 +93,12 @@ def select_forecast(artifact: dict[str, Any], target_time: str | None = None) ->
         if point.get("actual") is not None
         else None,
         "prediction_intervals": forecast_intervals(
-            prediction, artifact.get("prediction_intervals", {})
+            prediction,
+            artifact.get("prediction_intervals", {}),
+            feature_row=features,
+            quantile_models=artifact.get("quantile_models"),
+            cqr_calibration=artifact.get("cqr_intervals"),
+            feature_columns=artifact.get("feature_columns"),
         ),
         "features": features,
         "baselines": baselines,

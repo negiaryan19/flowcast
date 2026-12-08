@@ -32,7 +32,14 @@ def summary():
 
 
 @router.get("/forecast")
-def forecast(road_id: str, horizon: Horizon = Horizon.half_hour, issue_time: str | None = None):
+def forecast(
+    road_id: str,
+    horizon: Horizon = Horizon.half_hour,
+    issue_time: str | None = None,
+    model_family: Literal["classical", "sequence"] = "classical",
+):
+    if model_family == "sequence":
+        return run(service.forecast, road_id, horizon, issue_time, model_family="sequence")
     return run(service.forecast, road_id, horizon, issue_time)
 
 
@@ -86,6 +93,11 @@ def export_csv(
 @router.get("/explanation")
 def explanation(road_id: str, issue_time: str, horizon: Horizon = Horizon.half_hour):
     return run(service.explanation, road_id, horizon, issue_time)
+
+
+@router.get("/anomalies")
+def anomalies(road_id: str | None = None, limit: int = Query(default=20, ge=1, le=200)):
+    return run(service.detect_segment_anomalies, road_id, limit)
 
 
 @router.get("/monitoring")

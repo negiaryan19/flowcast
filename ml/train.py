@@ -23,7 +23,14 @@ from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_
 from ml.diagnostics import historical_drift_report, model_diagnostics
 from ml.download_data import CSV_PATH, download
 from ml.explain import global_feature_importance
-from ml.intervals import calibrate_intervals, forecast_intervals, interval_subgroup_coverage
+from ml.intervals import (
+    calibrate_cqr_intervals,
+    calibrate_intervals,
+    forecast_intervals,
+    interval_subgroup_coverage,
+    predict_quantile_bounds,
+    train_quantile_models,
+)
 from ml.patterns import hourly_weekday_pattern, traffic_pattern_summary
 from ml.validation import verify_chronological_split
 
@@ -150,6 +157,20 @@ def train(horizon: int = 1) -> dict:
         split.test["target"],
         test_predictions,
     )
+    quantile_models = train_quantile_models(split.train[FEATURE_COLUMNS], split.train["target"])
+    cal_quantiles = predict_quantile_bounds(
+        quantile_models, split.calibration, feature_columns=FEATURE_COLUMNS
+    )
+    test_quantiles = predict_quantile_bounds(
+        quantile_models, split.test, feature_columns=FEATURE_COLUMNS
+    )
+    artifact["quantile_models"] = quantile_models
+    artifact["cqr_intervals"] = calibrate_cqr_intervals(
+        split.calibration["target"],
+        cal_quantiles,
+        split.test["target"],
+        test_quantiles,
+    )
     artifact["data_quality"] = data_quality_summary(raw, hourly, prepared)
     artifact["traffic_patterns"] = hourly_weekday_pattern(hourly)
     artifact["traffic_pattern_summary"] = traffic_pattern_summary(hourly)
@@ -207,7 +228,12 @@ def train(horizon: int = 1) -> dict:
             "actual": round(float(actual), 1),
             "predicted": round(float(predicted), 1),
             "prediction_intervals": forecast_intervals(
-                float(predicted), artifact["prediction_intervals"]
+                float(predicted),
+                artifact["prediction_intervals"],
+                feature_row=row[FEATURE_COLUMNS].to_dict(),
+                quantile_models=quantile_models,
+                cqr_calibration=artifact["cqr_intervals"],
+                feature_columns=FEATURE_COLUMNS,
             ),
             "anomaly": {
                 **anomaly,
@@ -251,6 +277,7 @@ def train(horizon: int = 1) -> dict:
         "diagnostics": artifact["diagnostics"],
         "monitoring": artifact["monitoring"],
         "prediction_intervals": artifact["prediction_intervals"],
+        "cqr_intervals": artifact["cqr_intervals"],
         "interval_subgroup_coverage": interval_subgroup_coverage(
             split.test, test_predictions, artifact["prediction_intervals"]
         ),

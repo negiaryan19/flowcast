@@ -12,7 +12,7 @@ from threadpoolctl import threadpool_limits
 
 from ml.northline.config import load_config
 from ml.northline.data import CLASSES
-from ml.northline.features import TARGETS, build_features
+from ml.northline.features import TARGETS, build_features, fit_causal_features
 
 _CFG = load_config()
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +35,100 @@ def observations():
 @lru_cache(maxsize=4)
 def feature_table(horizon):
     return build_features(observations(), horizon)[0]
+
+
+@lru_cache(maxsize=4)
+def causal_feature_table(horizon):
+    return fit_causal_features(observations(), horizon)[0]
+
+
+def _best_sequence_kind(horizon):
+    report = json.loads((ARTIFACTS / f"h{horizon}/sequences/evaluation.json").read_text())
+    return min(
+        report["models"],
+        key=lambda name: float(report["models"][name]["scores"]["validation"]["rmse"]),
+    )
+
+
+@lru_cache(maxsize=8)
+def sequence_bundle(horizon, architecture=None):
+    import importlib
+    import importlib.util
+
+    if importlib.util.find_spec("torch") is None:
+        raise RuntimeError("PyTorch is unavailable in this environment.")
+    if importlib.util.find_spec("xgboost") is not None:
+        # Load XGBoost OpenMP before PyTorch on macOS ARM64.
+        importlib.import_module("xgboost")
+    torch = importlib.import_module("torch")
+    from ml.northline.sequence import _build_network
+
+    seq_dir = ARTIFACTS / f"h{horizon}" / "sequences"
+    kind = architecture or _best_sequence_kind(horizon)
+    checkpoint_path = seq_dir / f"{kind}.pt"
+    if not checkpoint_path.exists():
+        raise FileNotFoundError(f"Sequence checkpoint missing for {kind}")
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    preprocessor = joblib.load(seq_dir / "preprocessor.joblib")
+    network = _build_network(
+        int(checkpoint["input_size"]),
+        str(checkpoint["kind"]),
+        int(checkpoint["hidden_size"]),
+        int(checkpoint["num_layers"]),
+    )
+    network.load_state_dict(checkpoint["state_dict"])
+    network.eval()
+    return {
+        "kind": str(checkpoint["kind"]),
+        "length": int(checkpoint["length"]),
+        "mean": float(checkpoint["mean"]),
+        "scale": float(checkpoint["scale"]),
+        "radius_90": float(checkpoint["radius_90"]),
+        "preprocessor": preprocessor,
+        "network": network,
+    }
+
+
+def sequence_forecast(road_id, horizon, issue_time=None, architecture=None):
+    """Run deterministic PyTorch sequence inference for one Northline segment."""
+    import torch
+
+    row = selected_row(road_id, horizon, issue_time)
+    issue_ts = row.iloc[0].issue_time
+    bundle = sequence_bundle(horizon, architecture)
+    seq_len = bundle["length"]
+    causal = causal_feature_table(horizon)
+    segment = causal.loc[causal.road_id.eq(road_id) & causal.issue_time.le(issue_ts)].sort_values(
+        "issue_time"
+    )
+    window = segment.tail(seq_len)
+    if len(window) < seq_len:
+        raise ValueError(f"Sequence inference requires {seq_len} historical windows")
+    if not window["issue_time"].diff().dropna().eq(pd.Timedelta(minutes=30)).all():
+        raise ValueError("Sequence window contains missing or irregular timestamps")
+    columns = list(bundle["preprocessor"].feature_names_in_)
+    matrix = bundle["preprocessor"].transform(window[columns]).astype(np.float32)
+    tensor = torch.from_numpy(matrix).unsqueeze(0)
+    with torch.no_grad():
+        raw_out = bundle["network"](tensor)
+        vol_out = raw_out[0] if isinstance(raw_out, tuple) else raw_out
+    value = max(0.0, float(vol_out.item()) * max(bundle["scale"], 1.0) + bundle["mean"])
+    observed = row.iloc[0]["target_traffic_volume"]
+    observed_val = None if pd.isna(observed) else float(observed)
+    radius = bundle["radius_90"]
+    return {
+        "road_id": road_id,
+        "horizon_minutes": int(horizon),
+        "issue_time": issue_ts.isoformat(),
+        "target_time": row.iloc[0].target_time.isoformat(),
+        "forecast": value,
+        "observed": observed_val,
+        "units": UNITS["traffic_volume"],
+        "model": bundle["kind"],
+        "model_version": f"northline-1-h{horizon}-seq",
+        "sequence_length": seq_len,
+        "prediction_intervals": {"0.9": [max(0.0, value - radius), value + radius]},
+    }
 
 
 @lru_cache(maxsize=20)
@@ -165,12 +259,12 @@ def selected_row(road_id, horizon, issue_time=None):
     return selected.tail(1)
 
 
-def forecast(road_id, horizon, issue_time=None, weather=None):
+def forecast(road_id, horizon, issue_time=None, weather=None, model_family="classical"):
     row = selected_row(road_id, horizon, issue_time)
-    return forecast_from_row(row, horizon, weather)
+    return forecast_from_row(row, horizon, weather, model_family=model_family)
 
 
-def forecast_from_row(row, horizon, weather=None):
+def forecast_from_row(row, horizon, weather=None, *, model_family="classical"):
     road_id = str(row.iloc[0].road_id)
     identity = {
         "road_id": road_id,
@@ -212,6 +306,27 @@ def forecast_from_row(row, horizon, weather=None):
                 "difference": simulated - value,
                 "interpretation": "model estimate under changed available-weather inputs",
             }
+    if model_family == "sequence":
+        if weather:
+            result["sequence_fallback_reason"] = (
+                "Weather scenario overrides use classical counterfactual models."
+            )
+        else:
+            try:
+                seq = sequence_forecast(
+                    road_id, horizon, issue_time=row.iloc[0].issue_time.isoformat()
+                )
+                result["targets"]["traffic_volume"].update(
+                    {
+                        "forecast": seq["forecast"],
+                        "model": seq["model"],
+                        "model_version": seq["model_version"],
+                        "prediction_intervals": seq["prediction_intervals"],
+                        "sequence_length": seq["sequence_length"],
+                    }
+                )
+            except (FileNotFoundError, RuntimeError, ValueError) as exc:
+                result["sequence_fallback_reason"] = str(exc)
     return result
 
 
@@ -489,6 +604,48 @@ def global_importance(horizon):
         reverse=True,
     )
     return {"available": True, "method": method, "items": items[:15]}
+
+
+def detect_segment_anomalies(road_id=None, limit=20):
+    """Detect sudden segment speed-drop change points without claiming incident causation."""
+    data = observations().copy()
+    if road_id is not None:
+        known = set(data["road_id"].astype(str).unique())
+        if road_id not in known:
+            raise ValueError("Unknown road segment")
+        data = data.loc[data["road_id"].eq(road_id)]
+    data["timestamp"] = pd.to_datetime(data["timestamp"])
+    events = []
+    for seg_id, seg in data.groupby("road_id", sort=False):
+        ordered = seg.sort_values("timestamp").tail(96)
+        baseline_speed = ordered["avg_speed"].shift(1).rolling(4, min_periods=2).median()
+        speed_std = float(ordered["avg_speed"].std(ddof=0) or 1.0)
+        for idx, row in ordered.iterrows():
+            base = baseline_speed.loc[idx]
+            speed = row["avg_speed"]
+            if pd.isna(base) or pd.isna(speed) or float(base) < 25.0:
+                continue
+            drop_pct = (float(base) - float(speed)) / float(base) * 100.0
+            z_speed = (float(speed) - float(base)) / max(1.0, speed_std)
+            if drop_pct >= 25.0 or z_speed <= -2.5:
+                events.append(
+                    {
+                        "road_id": str(seg_id),
+                        "road_name": str(row.get("road_name", seg_id)),
+                        "timestamp": row["timestamp"].isoformat(),
+                        "avg_speed": round(float(speed), 1),
+                        "baseline_speed": round(float(base), 1),
+                        "speed_drop_pct": round(drop_pct, 1),
+                        "z_score": round(z_speed, 2),
+                        "severity": "high" if drop_pct >= 40.0 or z_speed <= -3.2 else "medium",
+                        "method": "speed_drop_changepoint",
+                    }
+                )
+    events.sort(key=lambda item: (item["timestamp"], item["speed_drop_pct"]), reverse=True)
+    return {
+        "mode": "sudden speed-drop change-point triage; does not assert collision causality",
+        "events": events[:limit],
+    }
 
 
 def monitoring(road_id, horizon, as_of):
