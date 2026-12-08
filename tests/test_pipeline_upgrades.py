@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from api import main as api_main
 from ml.anomaly import ANOMALY_FEATURES, fit_anomaly_detector, score_anomalies
 from ml.benchmark import candidate_models
 from ml.ingestion import (
@@ -27,6 +28,7 @@ from ml.intervals import (
     train_quantile_models,
 )
 from ml.northline import service as northline_service
+from ml.northline.graph import build_proximity_adjacency, build_st_graph_net
 
 
 def test_cqr_quantile_intervals_are_ordered_and_adaptive() -> None:
@@ -303,3 +305,69 @@ def test_mndot_tomtom_parsing_and_live_evaluation_store() -> None:
         }
     finally:
         store.close()
+
+
+def test_live_feeds_endpoint_caches_and_handles_offline_failures(monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    api_main._LIVE_FEED_CACHE.update({"expires": 0.0, "value": None})
+    monkeypatch.setattr(
+        api_main,
+        "fetch_open_meteo_forecast",
+        lambda **kwargs: [
+            {
+                "source": "open-meteo",
+                "issued_at": "2026-12-08T12:00:00",
+                "target_time": "2026-12-08T13:00:00",
+                "horizon_hours": 1.0,
+                "temp": 273.15,
+                "temp_celsius": 0.0,
+                "rain_1h": 0.0,
+                "snow_1h": 0.0,
+                "clouds_all": 25.0,
+                "wind_speed_kmh": 10.0,
+            }
+        ],
+    )
+    client = TestClient(api_main.app)
+    ok = client.get("/api/v1/system/live-feeds")
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["weather_feed"]["status"] == "available"
+    assert body["traffic_feed"]["live_connected"] is False
+
+    api_main._LIVE_FEED_CACHE.update({"expires": 0.0, "value": None})
+
+    def fail(**kwargs):
+        raise OSError("network offline")
+
+    monkeypatch.setattr(api_main, "fetch_open_meteo_forecast", fail)
+    offline = client.get("/api/v1/system/live-feeds")
+    assert offline.status_code == 200
+    assert offline.json()["weather_feed"]["status"] == "unavailable"
+
+
+def test_proximity_adjacency_and_spatiotemporal_graph_net() -> None:
+    torch = pytest.importorskip("torch")
+    segments = pd.DataFrame(
+        [
+            {"road_id": "NL-001", "latitude": 44.95, "longitude": -93.09},
+            {"road_id": "NL-002", "latitude": 44.96, "longitude": -93.10},
+            {"road_id": "NL-003", "latitude": 44.98, "longitude": -93.12},
+            {"road_id": "NL-004", "latitude": 45.01, "longitude": -93.15},
+        ]
+    )
+    graph = build_proximity_adjacency(segments, k_neighbors=2)
+    assert graph["topology_status"] == "geographic_proximity_only"
+    adj = graph["adjacency"]
+    assert adj.shape == (4, 4)
+    np.testing.assert_allclose(adj, adj.T, atol=1e-6)
+
+    net = build_st_graph_net(num_nodes=4, in_features=6, hidden_size=16, static_adjacency=adj)
+    batch = torch.randn(3, 12, 4, 6)
+    out = net(batch)
+    assert out.shape == (3, 4)
+    assert torch.all(out >= 0).item()
+    loss = out.sum()
+    loss.backward()
+    assert net.node_emb1.grad is not None

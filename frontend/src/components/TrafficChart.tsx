@@ -90,6 +90,15 @@ export function TrafficChart({
               {number(point.prediction_intervals[intervalLevel].lower)}–
               {number(point.prediction_intervals[intervalLevel].upper)}
             </strong>
+            {point.prediction_intervals[intervalLevel].median !== undefined && (
+              <>
+                {" "}
+                · P50{" "}
+                <strong>
+                  {number(point.prediction_intervals[intervalLevel].median!)}
+                </strong>
+              </>
+            )}
           </span>
         )}
         <small>{sourceTime(point.timestamp, true)} · source local</small>

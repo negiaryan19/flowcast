@@ -24,7 +24,7 @@ export type Forecast = ForecastIdentity & {
   source: string;
   prediction_intervals: Record<
     string,
-    { level: number; lower: number; upper: number }
+    { level: number; lower: number; upper: number; median?: number }
   >;
 };
 
@@ -293,6 +293,44 @@ export type SystemMonitoring = {
   evaluation: {
     validation: Record<string, Metric>;
     test: Record<string, Metric>;
+  };
+  interval_method?: string;
+  cqr_intervals?: Record<
+    string,
+    {
+      level: number;
+      quantile_adjustment: number;
+      test_coverage: number;
+      mean_width: number;
+      p50_mae?: number;
+    }
+  >;
+};
+
+export type LiveFeedStatus = {
+  corridor: string;
+  interval_method: string;
+  weather_feed: {
+    provider: string;
+    status: "available" | "unavailable";
+    fetched_at: string;
+    horizon_count: number;
+    next_hours: Array<{
+      target_time: string;
+      horizon_hours: number;
+      temp_celsius: number;
+      rain_1h: number;
+      snow_1h: number;
+      clouds_all: number;
+      wind_speed_kmh: number;
+    }>;
+    error: string | null;
+  };
+  traffic_feed: {
+    provider: string;
+    mode: string;
+    live_connected: boolean;
+    detail: string;
   };
 };
 

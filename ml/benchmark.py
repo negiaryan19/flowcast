@@ -45,7 +45,7 @@ def optional_challenger_models() -> dict[str, object]:
     return challengers
 
 
-def candidate_models(*, include_optional: bool = True) -> dict[str, object]:
+def candidate_models(*, include_optional: bool = False) -> dict[str, object]:
     """Return deterministic non-baseline models used in every benchmark run."""
     models: dict[str, object] = {
         "linear_regression": LinearRegression(),
