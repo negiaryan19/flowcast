@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "check:bundle": "node scripts/check-bundle-budget.mjs",
     "check": "tsc -b --pretty false",
-    "format:check": "prettier --check src vite.config.ts playwright.config.ts e2e",
+    "format:check": "prettier --check src scripts vite.config.ts playwright.config.ts e2e",
     "test:e2e": "playwright test",
     "test:config": "node --test tests/*.test.mjs"
   },
@@ -17,7 +18,9 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",

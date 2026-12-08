@@ -83,6 +83,43 @@ def test_expired_session_does_not_authenticate(client: TestClient) -> None:
     assert client.get("/api/v1/auth/me").json() == {"user": None}
 
 
+def test_user_can_list_and_revoke_own_sessions(client: TestClient) -> None:
+    client.post("/api/v1/auth/register", json=REGISTRATION)
+    current_token = client.cookies[auth.COOKIE_NAME]
+    user = auth.auth_store.current_user(current_token)
+    assert user is not None
+    second_token = auth.auth_store.create_session(user, None)
+
+    sessions = client.get("/api/v1/auth/sessions")
+    assert sessions.status_code == 200
+    assert len(sessions.json()) == 2
+    assert sum(item["current"] for item in sessions.json()) == 1
+
+    second_id = next(item["id"] for item in sessions.json() if not item["current"])
+    revoked = client.delete(f"/api/v1/auth/sessions/{second_id}")
+    assert revoked.json() == {"revoked": True, "current": False}
+    assert auth.auth_store.current_user(second_token) is None
+    assert auth.auth_store.current_user(current_token) is not None
+    assert len(client.get("/api/v1/auth/sessions").json()) == 1
+
+
+def test_revoking_current_session_clears_cookie(client: TestClient) -> None:
+    client.post("/api/v1/auth/register", json=REGISTRATION)
+    current = next(
+        item for item in client.get("/api/v1/auth/sessions").json() if item["current"]
+    )
+    response = client.delete(f"/api/v1/auth/sessions/{current['id']}")
+    assert response.json() == {"revoked": True, "current": True}
+    assert client.get("/api/v1/auth/me").json() == {"user": None}
+
+
+def test_session_management_hides_unknown_identifiers(client: TestClient) -> None:
+    assert client.get("/api/v1/auth/sessions").status_code == 401
+    client.post("/api/v1/auth/register", json=REGISTRATION)
+    assert client.delete("/api/v1/auth/sessions/0000000000000000").status_code == 404
+    assert client.delete("/api/v1/auth/sessions/not-valid").status_code == 404
+
+
 @pytest.mark.parametrize(
     "field,value", [("password", "short"), ("name", "  "), ("email", "invalid")]
 )

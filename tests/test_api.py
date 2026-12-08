@@ -79,6 +79,24 @@ def test_api_responses_include_security_headers() -> None:
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert "geolocation=()" in response.headers["Permissions-Policy"]
+    assert response.headers["X-Request-ID"]
+    assert response.headers["X-FlowCast-Version"] == "0.4.0"
+    assert response.headers["Server-Timing"].startswith("app;dur=")
+
+
+def test_request_id_and_commit_metadata_are_sanitized(monkeypatch) -> None:
+    monkeypatch.setenv("FLOWCAST_GIT_SHA", "abcdef1234567890")
+    client = TestClient(main.app)
+    response = client.get("/health", headers={"X-Request-ID": "mentor-demo-123"})
+    assert response.headers["X-Request-ID"] == "mentor-demo-123"
+    assert response.headers["X-FlowCast-Commit"] == "abcdef123456"
+    assert response.json()["commit_sha"] == "abcdef1234567890"
+
+    monkeypatch.setenv("FLOWCAST_GIT_SHA", "not-a-sha-or-secret")
+    invalid = client.get("/health", headers={"X-Request-ID": "bad id!"})
+    assert invalid.headers["X-Request-ID"] != "bad id!"
+    assert "X-FlowCast-Commit" not in invalid.headers
+    assert invalid.json()["commit_sha"] is None
 
 
 def test_latest_forecast_and_history(monkeypatch, tmp_path: Path) -> None:

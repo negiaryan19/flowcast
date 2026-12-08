@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { authenticate } from "../api";
 import type { User } from "../types";
 import { Brand, Icon } from "./Icons";
 import { CityScene } from "./CityScene";
 export function Login({ onEnter }: { onEnter: (user: User | null) => void }) {
+  const emailRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"login" | "register">("login"),
     [visible, setVisible] = useState(false),
     [busy, setBusy] = useState(false),
@@ -93,6 +94,7 @@ export function Login({ onEnter }: { onEnter: (user: User | null) => void }) {
               onClick={() => {
                 setMode("login");
                 setError("");
+                emailRef.current?.focus();
               }}
             >
               Sign in
@@ -131,8 +133,10 @@ export function Login({ onEnter }: { onEnter: (user: User | null) => void }) {
               <div className="input-wrap">
                 <Icon name="mail" />
                 <input
+                  ref={emailRef}
                   type="email"
                   name="email"
+                  autoFocus={mode === "login"}
                   autoComplete="email"
                   placeholder="you@example.com"
                   required

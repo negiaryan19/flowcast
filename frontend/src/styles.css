@@ -222,7 +222,7 @@ button svg {
 .pill.subtle {
   background: #f3f5ef;
   border-color: #e4e8df;
-  color: #6b7567;
+  color: #4f5a4d;
 }
 .pill.green {
   background: #eef5e4;
@@ -406,11 +406,11 @@ button svg {
 .login-top > span {
   font: 400 0.65rem var(--mono);
   letter-spacing: 0.12em;
-  color: #8b9485;
+  color: #596456;
 }
 .login-top .text-button {
   font-size: 0.8125rem;
-  color: #7b8574;
+  color: #4f5a4d;
 }
 .login-form-wrap {
   width: 100%;
@@ -436,7 +436,7 @@ button svg {
 }
 .login-form-wrap > p {
   font-size: 0.9375rem;
-  color: #808878;
+  color: #596456;
   margin-top: 10px;
   line-height: 1.5;
 }
@@ -450,7 +450,7 @@ button svg {
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
-  color: #8d9586;
+  color: #596456;
   padding: 0 0 13px;
   font-size: 0.875rem;
 }
@@ -505,7 +505,7 @@ button svg {
   align-items: center;
   justify-content: space-between;
   margin: 0 0 22px;
-  color: #879078;
+  color: #596456;
 }
 .form-meta > span {
   display: flex;
@@ -515,7 +515,7 @@ button svg {
 }
 .form-meta .text-button {
   font-size: 0.75rem;
-  color: #667c49;
+  color: #4f6736;
 }
 .auth-submit {
   width: 100%;
@@ -541,7 +541,7 @@ button svg {
   background: #fafbf7;
   font-size: 0.75rem;
   letter-spacing: 0.15em;
-  color: #a0a794;
+  color: #596456;
 }
 .demo-button {
   width: 100%;
@@ -552,7 +552,7 @@ button svg {
 .login-form-wrap p.auth-caption {
   text-align: center;
   font-size: 0.75rem;
-  color: #939b89;
+  color: #596456;
   margin-top: 13px;
 }
 .help-panel,
@@ -578,7 +578,7 @@ button svg {
   display: flex;
   justify-content: space-between;
   font-size: 0.8125rem;
-  color: #939c8a;
+  color: #596456;
   border-top: 1px solid #e7ebdf;
   padding-top: 20px;
 }
@@ -895,7 +895,7 @@ button svg {
   align-items: center;
   gap: 13px;
   font-size: 0.8125rem;
-  color: #9aa293;
+  color: #596456;
 }
 .breadcrumbs strong {
   min-width: 0;
@@ -917,7 +917,7 @@ button svg {
   gap: 9px;
   border: 0;
   background: none;
-  color: #8a9481;
+  color: #596456;
   font-size: 0.75rem;
   padding: 7px;
 }
@@ -956,7 +956,7 @@ button svg {
   margin-bottom: 28px;
 }
 .eyebrow {
-  color: #86927b;
+  color: #596456;
   font-size: 0.6rem;
   letter-spacing: 0.15em;
 }
@@ -969,7 +969,7 @@ button svg {
 }
 .page-heading p {
   font-size: 0.8125rem;
-  color: #8a9481;
+  color: #596456;
 }
 .page-actions {
   display: flex;
@@ -998,7 +998,7 @@ button svg {
   justify-content: space-between;
   font-size: 0.75rem;
   margin-bottom: 17px;
-  color: #8c9584;
+  color: #596456;
 }
 .context-bar > span {
   display: flex;
@@ -1026,7 +1026,7 @@ button svg {
 .historical-badge {
   font-size: 0.75rem;
   background: #eeefe5;
-  color: #8c9271;
+  color: #596456;
   padding: 5px 8px;
   border-radius: 5px;
   border: 1px solid #e5e7d9;
@@ -1054,7 +1054,7 @@ button svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #7b856d;
+  color: #596456;
   font-size: 0.75rem;
 }
 .metric-label svg {
@@ -1069,7 +1069,7 @@ button svg {
 }
 .metric-value small {
   font-size: 0.8125rem;
-  color: #929b85;
+  color: #596456;
   font-weight: 400;
   letter-spacing: 0;
   margin-left: 7px;
@@ -1084,7 +1084,7 @@ button svg {
 }
 .metric-bottom > span {
   font-size: 0.75rem;
-  color: #98a08f;
+  color: #596456;
   line-height: 1.4;
 }
 .sparkline {
@@ -1112,7 +1112,7 @@ button svg {
   letter-spacing: -0.025em;
 }
 .panel-heading p {
-  color: #929b88;
+  color: #596456;
   font-size: 0.8125rem;
   margin-top: 5px;
 }
@@ -1373,7 +1373,7 @@ button svg {
 }
 .replay-copy small {
   font-size: 0.75rem;
-  color: #9ba48f;
+  color: #596456;
 }
 .replay-bar input {
   flex: 1;
@@ -1384,7 +1384,7 @@ button svg {
 }
 .replay-count {
   font: 400 0.75rem var(--mono);
-  color: #9aa389;
+  color: #596456;
 }
 .insights-column {
   display: flex;
@@ -1397,7 +1397,7 @@ button svg {
 .forecast-panel > .caps {
   justify-content: space-between;
   font-size: 0.75rem;
-  color: #98a286;
+  color: #596456;
   letter-spacing: 0.14em;
 }
 .forecast-title {
@@ -1412,7 +1412,7 @@ button svg {
   border-radius: 7px;
   padding: 8px;
   font: 500 0.8125rem var(--mono);
-  color: #66784c;
+  color: #50613b;
 }
 .forecast-title h3 {
   font-size: 0.8125rem;
@@ -1420,7 +1420,7 @@ button svg {
 }
 .forecast-title p {
   font-size: 0.75rem;
-  color: #9ba48f;
+  color: #596456;
   margin-top: 4px;
 }
 .selected-volume {
@@ -1438,7 +1438,7 @@ button svg {
   padding: 10px 0;
   border-top: 1px solid #e8ede1;
   border-bottom: 1px solid #e8ede1;
-  color: #7c886f;
+  color: #4f5a4d;
   font-size: 0.6875rem;
   letter-spacing: 0.04em;
 }
@@ -1466,7 +1466,7 @@ button svg {
   background: transparent;
   padding: 2px 6px;
   border-radius: 4px;
-  color: #718064;
+  color: #4f5f46;
   font: 500 0.65rem var(--mono);
 }
 .interval-switcher button.active {
@@ -1475,7 +1475,7 @@ button svg {
   box-shadow: 0 1px 2px #1c28141a;
 }
 .interval-meta {
-  color: #8b987d;
+  color: #596456;
   font-size: 0.6875rem;
   letter-spacing: 0;
 }
@@ -1507,7 +1507,7 @@ button svg {
   justify-content: space-between;
   gap: 8px;
   margin-top: 8px;
-  color: #718066;
+  color: #4f5f46;
   font-size: 0.75rem;
   text-transform: capitalize;
 }
@@ -1523,7 +1523,7 @@ button svg {
 .explanation-list small {
   display: block;
   margin-top: 10px;
-  color: #8d9a81;
+  color: #596456;
   font-size: 0.6875rem;
   line-height: 1.45;
 }
@@ -1531,7 +1531,7 @@ button svg {
   font-size: 0.75rem;
   font-weight: 400;
   letter-spacing: 0;
-  color: #9aa38d;
+  color: #596456;
   display: block;
   margin-top: 7px;
 }
@@ -1543,7 +1543,7 @@ button svg {
 }
 .forecast-compare > span {
   font-size: 0.75rem;
-  color: #8f9a7e;
+  color: #596456;
 }
 .forecast-compare strong {
   font-size: 1rem;
@@ -1558,13 +1558,13 @@ button svg {
   align-items: center;
   gap: 8px;
   margin: 16px 0;
-  color: #83976c;
+  color: #4f6144;
   font-size: 0.75rem;
   line-height: 1.7;
 }
 .forecast-note small {
   font-size: 0.75rem;
-  color: #9aa48e;
+  color: #596456;
 }
 .wide-link {
   width: 100%;
@@ -1572,7 +1572,7 @@ button svg {
   font-size: 0.75rem;
   padding-top: 14px;
   border-top: 1px solid #ecf0e5;
-  color: #6c8250;
+  color: #4f6736;
 }
 .insight-card {
   border-radius: 10px;
@@ -1600,12 +1600,12 @@ button svg {
 .insight-card p {
   font-size: 0.75rem;
   line-height: 1.7;
-  color: #879574;
+  color: #526148;
   margin: 7px 0 12px;
 }
 .insight-card button {
   font-size: 0.75rem;
-  color: #657d47;
+  color: #48622f;
   justify-content: space-between;
   width: 100%;
 }
@@ -1636,7 +1636,7 @@ button svg {
   background: none;
   padding: 5px 8px;
   border-radius: 4px;
-  color: #9aa38d;
+  color: #596456;
   font-size: 0.75rem;
 }
 .segmented button[aria-pressed="true"] {
@@ -1651,7 +1651,7 @@ button svg {
   display: flex;
   gap: 18px;
   align-items: center;
-  color: #98a28b;
+  color: #596456;
   font-size: 0.75rem;
 }
 .chart-readout > span {
@@ -1687,7 +1687,7 @@ button svg {
 .chart-readout small {
   margin-left: auto;
   font-size: 0.75rem;
-  color: #a6ae9c;
+  color: #596456;
 }
 .traffic-chart {
   display: block;
@@ -1697,7 +1697,7 @@ button svg {
 }
 .traffic-chart text {
   font: 11px var(--mono);
-  fill: #a1ab93;
+  fill: #596456;
 }
 .chart-grid {
   stroke: #edf0e7;
@@ -1726,7 +1726,7 @@ button svg {
   display: flex;
   justify-content: space-between;
   font-size: 0.75rem;
-  color: #a2ac95;
+  color: #596456;
   padding-left: 52px;
   margin-top: 5px;
 }
@@ -1736,7 +1736,7 @@ button svg {
   align-items: center;
   gap: 18px;
   font-size: 0.75rem;
-  color: #a1ab94;
+  color: #596456;
   margin: 20px 0 6px;
 }
 .workspace-footer span {
@@ -1762,7 +1762,7 @@ table {
 }
 th {
   font-weight: 500;
-  color: #8e9981;
+  color: #596456;
   background: #f9fbf5;
   font-size: 0.8125rem;
   padding: 13px 21px;
@@ -1784,7 +1784,7 @@ tbody tr:hover {
   background: #f9fbf5;
 }
 .cell-forecast {
-  color: #6b853e;
+  color: #4f682e;
   font-family: var(--mono);
 }
 .table-search {
@@ -1920,7 +1920,7 @@ tbody tr:hover {
   padding: 22px 21px 13px;
 }
 .scenario-heading .caps {
-  color: #688149;
+  color: #4f6736;
   font-size: 0.6875rem;
 }
 .scenario-heading h2 {
@@ -1929,7 +1929,7 @@ tbody tr:hover {
 }
 .scenario-heading p {
   margin-top: 6px;
-  color: #899876;
+  color: #596456;
   font-size: 0.8125rem;
 }
 .scenario-form {
@@ -2000,7 +2000,7 @@ tbody tr:hover {
 }
 .scenario-inputs small {
   padding: 0 8px 0 3px;
-  color: #91a083;
+  color: #596456;
   font: 0.6875rem var(--mono);
 }
 .scenario-result {
@@ -2016,7 +2016,7 @@ tbody tr:hover {
 }
 .scenario-result span {
   display: block;
-  color: #899876;
+  color: #596456;
   font-size: 0.6875rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -2039,7 +2039,7 @@ tbody tr:hover {
   margin: 0;
   padding: 12px 21px;
   background: #f5f8ee;
-  color: #7a886d;
+  color: #596456;
   font-size: 0.75rem;
   line-height: 1.5;
 }
@@ -2064,13 +2064,13 @@ tbody tr:hover {
 }
 .data-list dt {
   font-size: 0.8125rem;
-  color: #929e81;
+  color: #596456;
 }
 .data-list dt small {
   display: block;
   font-size: 0.75rem;
   margin-top: 4px;
-  color: #a8b198;
+  color: #596456;
 }
 .data-list dd {
   margin: 0;
@@ -2101,7 +2101,7 @@ tbody tr:hover {
 .scope-card > p {
   font-size: 0.875rem;
   line-height: 1.7;
-  color: #899876;
+  color: #596456;
   padding: 0 21px 15px;
 }
 .scope-item {
@@ -2109,7 +2109,7 @@ tbody tr:hover {
   align-items: center;
   gap: 10px;
   font-size: 0.8125rem;
-  color: #6c834c;
+  color: #4f6736;
   margin: 12px 21px;
 }
 .scope-item:last-child {
@@ -2119,7 +2119,7 @@ tbody tr:hover {
   width: 17px;
 }
 .scope-item.muted {
-  color: #a0aa91;
+  color: #596456;
 }
 .report-grid {
   display: grid;
@@ -2162,7 +2162,7 @@ tbody tr:hover {
 .summary-note {
   font-size: 0.8125rem;
   line-height: 1.7;
-  color: #94a081;
+  color: #596456;
   padding: 18px 21px;
 }
 .source-hero {
@@ -2265,7 +2265,7 @@ tbody tr:hover {
 .setting-row p {
   font-size: 0.8125rem;
   line-height: 1.6;
-  color: #99a68a;
+  color: #596456;
   margin-top: 5px;
 }
 .toggle {
@@ -2301,6 +2301,33 @@ tbody tr:hover {
   text-align: center;
   padding: 30px 20px;
 }
+
+.session-list {
+  display: grid;
+  gap: 0.7rem;
+  width: 100%;
+  margin: 0.5rem 0;
+  text-align: left;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+
+.session-row span {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.session-row small {
+  color: var(--muted);
+}
 .large-avatar {
   width: 65px;
   height: 65px;
@@ -2317,7 +2344,7 @@ tbody tr:hover {
 }
 .account-panel > p {
   font-size: 0.8125rem;
-  color: #98a287;
+  color: #596456;
   margin: 8px 0 16px;
 }
 .account-panel .summary-note {
@@ -2579,7 +2606,7 @@ tbody tr:hover {
   padding: 4px 10px;
   border-radius: 4px;
   font-size: 0.75rem;
-  color: #6c7c5e;
+  color: #4f5f46;
 }
 .mode-toggle button.active {
   background: #fff;
@@ -2661,7 +2688,7 @@ tbody tr:hover {
 .mini-stat-card span {
   display: block;
   font-size: 0.75rem;
-  color: #7b8870;
+  color: #596456;
 }
 .mini-stat-card strong {
   display: block;
@@ -2674,7 +2701,7 @@ tbody tr:hover {
   display: block;
   margin-top: 4px;
   font-size: 0.6875rem;
-  color: #8f9c82;
+  color: #596456;
 }
 .heatmap-toolbar {
   display: flex;
@@ -2732,7 +2759,7 @@ tbody tr:hover {
 }
 .hourly-bar-col small {
   font: 0.6rem var(--mono);
-  color: #88957c;
+  color: #596456;
 }
 .scenario-warnings {
   grid-column: 1 / -1;

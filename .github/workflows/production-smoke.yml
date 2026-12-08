@@ -1,0 +1,40 @@
+name: Production smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Optional deployed backend commit prefix
+        required: false
+        type: string
+  schedule:
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-smoke
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Verify public historical demo
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          args=(
+            --frontend https://flowcast-traffic-operations.vercel.app
+            --backend https://flowcast-api-5afd.onrender.com
+          )
+          if [[ -n "$EXPECTED_SHA" ]]; then
+            args+=(--expected-sha "$EXPECTED_SHA")
+          fi
+          python scripts/production_smoke.py "${args[@]}"

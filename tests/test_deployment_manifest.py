@@ -70,7 +70,9 @@ def test_ci_and_dockerfile_match_model_bundle_and_smoke_checks() -> None:
     container_steps = "\n".join(
         step.get("run", "") for step in ci["jobs"]["containers"]["steps"]
     )
-    assert "docker build -t flowcast-api:ci ." in container_steps
+    assert "docker build" in container_steps
+    assert "-t flowcast-api:ci ." in container_steps
+    assert "FLOWCAST_GIT_SHA" in container_steps
     assert "/health/ready" in container_steps
     assert "docker build -t flowcast-frontend:ci" in container_steps
     assert "/northline" in container_steps

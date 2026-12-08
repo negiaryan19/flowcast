@@ -265,6 +265,21 @@ export type SystemMonitoring = {
   evaluation_periods: Record<string, string[]>;
   sample_counts: Record<string, number>;
   service_version: string;
+  build: {
+    service_version: string;
+    commit_sha: string | null;
+    environment: string;
+  };
+  runtime: {
+    scope: string;
+    uptime_seconds: number;
+    total_requests: number;
+    in_flight_requests: number;
+    server_error_responses: number;
+    average_duration_ms: number;
+    max_duration_ms: number;
+    status_classes: Record<string, number>;
+  };
   database_backend: string;
   copilot_configured: boolean;
   horizon_hours: number;
@@ -342,3 +357,9 @@ export type ModelMetadata = {
 };
 
 export type User = { id: number | string; name: string; email: string };
+
+export type AccountSession = {
+  id: string;
+  current: boolean;
+  expires_at: number;
+};

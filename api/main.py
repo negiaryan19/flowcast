@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import pickle
 import threading
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +38,8 @@ from api.db import (
     load_local_env,
 )
 from api.northline import router as northline_router
+from api.observability import request_metrics
+from api.runtime import SERVICE_VERSION, build_metadata, commit_sha
 
 load_local_env()
 
@@ -68,7 +72,8 @@ DEFAULT_MODEL_PATH = ROOT / "artifacts" / "traffic_volume_1h.joblib"
 class HealthResponse(BaseModel):
     status: str
     model_ready: bool
-    service_version: str = "0.4.0"
+    service_version: str = SERVICE_VERSION
+    commit_sha: str | None = None
     model_version: str | None = None
     model_loaded_at: str | None = None
     database_backend: str = "sqlite"
@@ -376,7 +381,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="FlowCast API",
-    version="0.4.0",
+    version=SERVICE_VERSION,
     description="Historical traffic-volume forecasts for 1, 3, 6, 12 and 24 hours.",
     lifespan=lifespan,
 )
@@ -413,13 +418,38 @@ app.add_middleware(
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next) -> Response:
-    """Apply safe defaults to API and documentation responses."""
-    if production_issues() and not request.url.path.startswith("/health"):
-        response = JSONResponse(
-            status_code=503, content={"detail": "Production configuration is not ready."}
-        )
-    else:
-        response = await call_next(request)
+    """Apply safe defaults and emit privacy-preserving request diagnostics."""
+    incoming_id = request.headers.get("x-request-id", "")
+    request_id = incoming_id if 8 <= len(incoming_id) <= 64 and all(
+        char.isalnum() or char in "-_" for char in incoming_id
+    ) else uuid.uuid4().hex
+    started = time.perf_counter()
+    request_metrics.start()
+    status_code = 500
+    try:
+        if production_issues() and not request.url.path.startswith("/health"):
+            response = JSONResponse(
+                status_code=503, content={"detail": "Production configuration is not ready."}
+            )
+        else:
+            response = await call_next(request)
+        status_code = response.status_code
+    except Exception:
+        logger.exception("Unhandled request failure", extra={"request_id": request_id})
+        raise
+    finally:
+        duration_ms = (time.perf_counter() - started) * 1000
+        request_metrics.finish(status_code, duration_ms)
+        logger.info(json.dumps({
+            "event": "http_request", "request_id": request_id,
+            "method": request.method, "path": request.url.path,
+            "status": status_code, "duration_ms": round(duration_ms, 2),
+        }, separators=(",", ":")))
+    response.headers["X-Request-ID"] = request_id
+    response.headers["Server-Timing"] = f"app;dur={duration_ms:.2f}"
+    response.headers["X-FlowCast-Version"] = SERVICE_VERSION
+    if commit_sha():
+        response.headers["X-FlowCast-Commit"] = commit_sha()[:12]
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -454,6 +484,8 @@ def readiness(response: Response) -> dict[str, Any]:
         "status": "ready" if ready else "not_ready", "models": models,
         "database": database, "configuration_issues": configuration,
         "copilot_configured": copilot_configured(),
+        "build": build_metadata(),
+        "runtime": request_metrics.snapshot(),
     }
 
 
@@ -466,6 +498,7 @@ def health() -> HealthResponse:
             model_version=store.artifact.get("model_version"),
             model_loaded_at=store.loaded_at,
             database_backend=auth_store.backend_name,
+            commit_sha=commit_sha(),
         )
     store.load()
     if store.artifact is not None:
@@ -475,11 +508,13 @@ def health() -> HealthResponse:
             model_version=store.artifact.get("model_version"),
             model_loaded_at=store.loaded_at,
             database_backend=auth_store.backend_name,
+            commit_sha=commit_sha(),
         )
     return HealthResponse(
         status="degraded",
         model_ready=False,
         database_backend=auth_store.backend_name,
+        commit_sha=commit_sha(),
         detail=store.error,
     )
 
@@ -941,7 +976,9 @@ def system_monitoring(horizon: int = 1, target_time: str | None = None) -> dict[
         else artifact.get("artifact_size_kb")
     )
     return {
-        "service_version": "0.4.0",
+        "service_version": SERVICE_VERSION,
+        "build": build_metadata(),
+        "runtime": request_metrics.snapshot(),
         "database_backend": auth_store.backend_name,
         "database": _cached_database_probe(),
         "copilot_configured": copilot_configured(),

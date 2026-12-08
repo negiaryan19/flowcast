@@ -1,4 +1,5 @@
 import type {
+  AccountSession,
   AlertPreferences,
   CopilotChatResponse,
   CopilotMessage,
@@ -79,6 +80,15 @@ export async function loadDashboard(horizon = 1) {
 export const getSession = () =>
   request<{ user: User | null }>("/api/v1/auth/me");
 export const signOut = () => request("/api/v1/auth/logout", { method: "POST" });
+export const loadAccountSessions = () =>
+  request<AccountSession[]>("/api/v1/auth/sessions");
+export const revokeAccountSession = (id: string) =>
+  request<{ revoked: boolean; current: boolean }>(
+    `/api/v1/auth/sessions/${id}`,
+    {
+      method: "DELETE",
+    },
+  );
 export const authenticate = (
   mode: "login" | "register",
   values: { name?: string; email: string; password: string },

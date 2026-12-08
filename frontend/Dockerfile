@@ -7,7 +7,9 @@ RUN npm ci
 
 COPY . ./
 ARG VITE_API_URL=http://localhost:8000
+ARG VITE_GIT_SHA=
 ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_GIT_SHA=$VITE_GIT_SHA
 RUN npm run build
 
 FROM nginx:stable-alpine

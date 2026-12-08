@@ -129,6 +129,8 @@ def test_readiness_verifies_all_models_and_actual_database_schema(monkeypatch, t
     assert ready.status_code == 200
     assert len(ready.json()["models"]) == 5
     assert ready.json()["database"]["schema_ready"]
+    assert ready.json()["build"]["service_version"] == "0.4.0"
+    assert ready.json()["runtime"]["scope"] == "current_process"
     assert model_store.path_for_horizon(24).parent == tmp_path
     model_store.artifacts.pop(24)
     (tmp_path / "traffic_volume_24h.joblib").unlink()

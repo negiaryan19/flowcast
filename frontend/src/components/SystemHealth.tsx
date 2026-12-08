@@ -51,6 +51,9 @@ export function SystemHealth({ context }: { context: ForecastIdentity }) {
             {champVal?.inference_ms
               ? `${champVal.inference_ms} ms batch`
               : "ready"}
+            {data.build.commit_sha
+              ? ` · build ${data.build.commit_sha.slice(0, 7)}`
+              : " · local build"}
           </small>
         </div>
         <div className="mini-stat-card">
@@ -62,6 +65,15 @@ export function SystemHealth({ context }: { context: ForecastIdentity }) {
               : data.database.schema_ready
                 ? "Connected · schema ready"
                 : "Connected · migration required"}
+          </small>
+        </div>
+        <div className="mini-stat-card">
+          <span>API process telemetry</span>
+          <strong>{number(data.runtime.average_duration_ms, 1)} ms mean</strong>
+          <small>
+            {data.runtime.total_requests} requests ·{" "}
+            {data.runtime.server_error_responses} server errors ·{" "}
+            {number(data.runtime.uptime_seconds, 0)}s uptime
           </small>
         </div>
         <div className="mini-stat-card">

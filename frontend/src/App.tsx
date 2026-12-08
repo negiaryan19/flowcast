@@ -3,10 +3,12 @@ import {
   acknowledgeAlerts,
   getSession,
   loadAlertPreferences,
+  loadAccountSessions,
   loadDashboard,
   loadTrafficAlerts,
   saveAlertPreferences,
   signOut,
+  revokeAccountSession,
 } from "./api";
 import { Login } from "./components/Login";
 import { Northline } from "./components/Northline";
@@ -25,7 +27,13 @@ import {
   number,
   sourceTime,
 } from "./lib/format";
-import type { ForecastIdentity, TrafficAlertResponse, User } from "./types";
+import type {
+  AccountSession,
+  ForecastIdentity,
+  TrafficAlertResponse,
+  User,
+} from "./types";
+import { APP_VERSION, BUILD_LABEL } from "./runtime";
 const TrafficMap = lazy(() =>
   import("./components/TrafficMap").then((m) => ({ default: m.TrafficMap })),
 );
@@ -271,6 +279,8 @@ function Workspace({
     [widthThreshold, setWidthThreshold] = useState(1000);
   const [prefs, setPrefs] = useState<Preferences>(loadPreferences),
     [showDetails, setShowDetails] = useState(false);
+  const [accountSessions, setAccountSessions] = useState<AccountSession[]>([]),
+    [sessionError, setSessionError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null),
     toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dashboardRequest = useRef(0);
@@ -363,6 +373,27 @@ function Workspace({
       })
       .catch(() => {});
   }, [user?.id]);
+  useEffect(() => {
+    if (!user || view !== "settings") {
+      setAccountSessions([]);
+      setSessionError("");
+      return;
+    }
+    let active = true;
+    setSessionError("");
+    loadAccountSessions()
+      .then((items) => active && setAccountSessions(items))
+      .catch(
+        (reason) =>
+          active &&
+          setSessionError(
+            reason instanceof Error ? reason.message : "Sessions unavailable.",
+          ),
+      );
+    return () => {
+      active = false;
+    };
+  }, [user?.id, view]);
   useEffect(() => {
     const change = () => {
       setView(readView());
@@ -557,9 +588,9 @@ function Workspace({
             </button>
             <span
               className="beta-tag"
-              title="FlowCast application v0.4.0 · model artifacts versioned separately"
+              title={`FlowCast application v${APP_VERSION} · build ${BUILD_LABEL} · model artifacts versioned separately`}
             >
-              V2 · 0.4.0
+              V2 · {APP_VERSION}
             </span>
             <div className="alert-bell-wrap">
               <button
@@ -1831,9 +1862,70 @@ function Workspace({
                     </span>
                     <p className="summary-note">
                       {user
-                        ? "Your account is stored on this local server. Email verification and password recovery are not enabled."
+                        ? "Your account is stored by the configured FlowCast database. Review and revoke active sessions below."
                         : "Explore without an account. Historical traffic data is public; a demo session does not grant private access."}
                     </p>
+                    {user && (
+                      <div
+                        className="session-list"
+                        aria-label="Active sessions"
+                      >
+                        <strong>Active sessions</strong>
+                        {sessionError && (
+                          <p className="scenario-error" role="alert">
+                            {sessionError}
+                          </p>
+                        )}
+                        {!sessionError && accountSessions.length === 0 && (
+                          <p className="summary-note">Loading sessions…</p>
+                        )}
+                        {accountSessions.map((item) => (
+                          <div className="session-row" key={item.id}>
+                            <span>
+                              <strong>
+                                {item.current
+                                  ? "Current session"
+                                  : "Other session"}
+                              </strong>
+                              <small>
+                                Expires{" "}
+                                {new Date(
+                                  item.expires_at * 1000,
+                                ).toLocaleString()}
+                              </small>
+                            </span>
+                            <button
+                              className="secondary-button"
+                              disabled={item.current}
+                              aria-label={
+                                item.current
+                                  ? "Current session"
+                                  : `Revoke session ${item.id}`
+                              }
+                              onClick={async () => {
+                                try {
+                                  await revokeAccountSession(item.id);
+                                  setAccountSessions((current) =>
+                                    current.filter(
+                                      (session) => session.id !== item.id,
+                                    ),
+                                  );
+                                  notify("Session revoked.");
+                                } catch (reason) {
+                                  setSessionError(
+                                    reason instanceof Error
+                                      ? reason.message
+                                      : "Could not revoke session.",
+                                  );
+                                }
+                              }}
+                            >
+                              {item.current ? "This device" : "Revoke"}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <button className="secondary-button" onClick={leave}>
                       <Icon name="logout" size={17} />
                       {user ? "Sign out" : "Back to sign in"}

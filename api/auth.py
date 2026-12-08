@@ -100,6 +100,12 @@ class SessionResponse(BaseModel):
     user: User | None
 
 
+class SessionInfo(BaseModel):
+    id: str
+    current: bool
+    expires_at: float
+
+
 class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
     password: SecretStr
@@ -147,6 +153,10 @@ def password_digest(password: str, salt: bytes) -> bytes:
 
 def session_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def public_session_id(token_hash: str) -> str:
+    return hashlib.sha256(f"flowcast-session:{token_hash}".encode()).hexdigest()[:16]
 
 
 class AccountStore:
@@ -220,6 +230,54 @@ class AccountStore:
                 db.execute(
                     "DELETE FROM sessions WHERE token_hash = ?", (session_digest(token),)
                 )
+
+    def sessions(self, token: str) -> list[SessionInfo]:
+        current_hash = session_digest(token)
+        with self.backend.session() as db:
+            current = db.fetchone(
+                "SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
+                (current_hash, time.time()),
+            )
+            if current is None:
+                return []
+            rows = db.fetchall(
+                "SELECT token_hash, expires_at FROM sessions "
+                "WHERE user_id = ? AND expires_at > ? ORDER BY expires_at DESC",
+                (current["user_id"], time.time()),
+            )
+        return [
+            SessionInfo(
+                id=public_session_id(str(row["token_hash"])),
+                current=hmac.compare_digest(str(row["token_hash"]), current_hash),
+                expires_at=float(row["expires_at"]),
+            )
+            for row in rows
+        ]
+
+    def revoke_session(self, token: str, public_id: str) -> tuple[bool, bool]:
+        current_hash = session_digest(token)
+        with self.backend.session() as db:
+            current = db.fetchone(
+                "SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
+                (current_hash, time.time()),
+            )
+            if current is None:
+                return False, False
+            rows = db.fetchall(
+                "SELECT token_hash FROM sessions WHERE user_id = ?", (current["user_id"],)
+            )
+            matching = next(
+                (
+                    str(row["token_hash"])
+                    for row in rows
+                    if hmac.compare_digest(public_session_id(str(row["token_hash"])), public_id)
+                ),
+                None,
+            )
+            if matching is None:
+                return False, False
+            db.execute("DELETE FROM sessions WHERE token_hash = ?", (matching,))
+            return True, hmac.compare_digest(matching, current_hash)
 
 
 def _configured_auth_limit() -> int:
@@ -329,3 +387,40 @@ def logout(request: Request, response: Response) -> SessionResponse:
     response.delete_cookie(COOKIE_NAME, path="/", httponly=True, secure=secure, samesite=samesite)
     response.headers["Cache-Control"] = "no-store"
     return SessionResponse(user=None)
+
+
+@router.get("/sessions", response_model=list[SessionInfo])
+def list_sessions(request: Request) -> list[SessionInfo]:
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        raise HTTPException(401, "Sign in to manage sessions.")
+    try:
+        sessions = auth_store.sessions(token)
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Account storage is temporarily unavailable.") from exc
+    if not sessions:
+        raise HTTPException(401, "Your session has expired. Sign in again.")
+    return sessions
+
+
+@router.delete("/sessions/{session_id}")
+def revoke_session(session_id: str, request: Request, response: Response) -> dict[str, bool]:
+    if not re.fullmatch(r"[0-9a-f]{16}", session_id):
+        raise HTTPException(404, "Session not found.")
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        raise HTTPException(401, "Sign in to manage sessions.")
+    try:
+        found, revoked_current = auth_store.revoke_session(token, session_id)
+    except StorageUnavailableError as exc:
+        raise HTTPException(503, "Account storage is temporarily unavailable.") from exc
+    if not found:
+        # Avoid revealing whether an identifier belongs to another account.
+        raise HTTPException(404, "Session not found.")
+    if revoked_current:
+        secure, samesite = _cookie_security()
+        response.delete_cookie(
+            COOKIE_NAME, path="/", httponly=True, secure=secure, samesite=samesite
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return {"revoked": True, "current": revoked_current}
