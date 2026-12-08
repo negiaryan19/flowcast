@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 from io import BytesIO
 from time import perf_counter
 
@@ -15,9 +17,37 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 JOBLIB_COMPRESSION = 3
 
 
-def candidate_models() -> dict[str, object]:
+def optional_challenger_models() -> dict[str, object]:
+    """Return optional tree-boosting challengers when installed in the active environment."""
+    challengers: dict[str, object] = {}
+    if importlib.util.find_spec("lightgbm") is not None:
+        lgb = importlib.import_module("lightgbm")
+        challengers["lightgbm"] = lgb.LGBMRegressor(
+            n_estimators=220,
+            learning_rate=0.06,
+            num_leaves=31,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            random_state=42,
+            n_jobs=1,
+            verbosity=-1,
+        )
+    if importlib.util.find_spec("catboost") is not None:
+        catboost = importlib.import_module("catboost")
+        challengers["catboost"] = catboost.CatBoostRegressor(
+            iterations=250,
+            learning_rate=0.08,
+            depth=6,
+            random_seed=42,
+            thread_count=1,
+            verbose=False,
+        )
+    return challengers
+
+
+def candidate_models(*, include_optional: bool = True) -> dict[str, object]:
     """Return deterministic non-baseline models used in every benchmark run."""
-    return {
+    models: dict[str, object] = {
         "linear_regression": LinearRegression(),
         "ridge": Ridge(alpha=10.0),
         "random_forest": RandomForestRegressor(
@@ -35,6 +65,9 @@ def candidate_models() -> dict[str, object]:
             random_state=42,
         ),
     }
+    if include_optional:
+        models.update(optional_challenger_models())
+    return models
 
 
 def regression_metrics(actual: pd.Series, predicted: np.ndarray) -> dict[str, float]:

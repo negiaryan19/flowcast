@@ -85,6 +85,8 @@ def test_api_responses_include_security_headers() -> None:
 
 
 def test_request_id_and_commit_metadata_are_sanitized(monkeypatch) -> None:
+    monkeypatch.delenv("RENDER_GIT_COMMIT", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
     monkeypatch.setenv("FLOWCAST_GIT_SHA", "abcdef1234567890")
     client = TestClient(main.app)
     response = client.get("/health", headers={"X-Request-ID": "mentor-demo-123"})
