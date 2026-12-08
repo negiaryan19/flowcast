@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 
-import { loadSystemMonitoring } from "../api";
+import { loadLiveFeeds, loadSystemMonitoring } from "../api";
 import { modelName, number, sourceTime } from "../lib/format";
-import type { ForecastIdentity, SystemMonitoring } from "../types";
+import type {
+  ForecastIdentity,
+  LiveFeedStatus,
+  SystemMonitoring,
+} from "../types";
 
 export function SystemHealth({ context }: { context: ForecastIdentity }) {
   const horizon = context.horizon_hours;
   const [data, setData] = useState<SystemMonitoring | null>(null);
+  const [liveFeeds, setLiveFeeds] = useState<LiveFeedStatus | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -24,6 +29,9 @@ export function SystemHealth({ context }: { context: ForecastIdentity }) {
               : "System monitoring unavailable.",
           ),
       );
+    loadLiveFeeds()
+      .then((feeds) => active && setLiveFeeds(feeds))
+      .catch(() => active && setLiveFeeds(null));
     return () => {
       active = false;
     };
@@ -98,6 +106,34 @@ export function SystemHealth({ context }: { context: ForecastIdentity }) {
             {data.replay_window.pending_observations} pending
           </small>
         </div>
+        <div className="mini-stat-card">
+          <span>Uncertainty calibration</span>
+          <strong>
+            {data.interval_method === "cqr"
+              ? "CQR Quantile (P10/P50/P90)"
+              : "Symmetric Conformal"}
+          </strong>
+          <small>
+            {data.cqr_intervals?.["90"]
+              ? `90% test cov ${data.cqr_intervals["90"].test_coverage}% · width ${number(data.cqr_intervals["90"].mean_width)} veh/h`
+              : "Calibrated on held-out split"}
+          </small>
+        </div>
+        {liveFeeds && (
+          <div className="mini-stat-card">
+            <span>External feed readiness</span>
+            <strong>
+              {liveFeeds.weather_feed.status === "available" &&
+              liveFeeds.weather_feed.next_hours[0]
+                ? `Weather: ${number(liveFeeds.weather_feed.next_hours[0].temp_celsius, 1)} °C`
+                : "Weather feed offline"}
+            </strong>
+            <small>
+              {liveFeeds.weather_feed.provider} ·{" "}
+              {liveFeeds.traffic_feed.provider}
+            </small>
+          </div>
+        )}
       </div>
       <p className="summary-note">
         {data.replay_window.scope} Window:{" "}

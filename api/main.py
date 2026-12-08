@@ -40,6 +40,7 @@ from api.db import (
 from api.northline import router as northline_router
 from api.observability import request_metrics
 from api.runtime import SERVICE_VERSION, build_metadata, commit_sha
+from ml.ingestion.weather import fetch_open_meteo_forecast
 
 load_local_env()
 
@@ -212,6 +213,7 @@ class TrafficAnomaly(BaseModel):
     is_anomaly: bool
     normality_score: float
     z_score: float | None = None
+    step_change_pct: float | None = None
     method: str = "isolation_forest"
     severity: str
     signals: list[AnomalySignal]
@@ -550,6 +552,8 @@ def model_metadata(horizon: int = 1) -> dict[str, Any]:
         "monitoring": artifact.get("monitoring", {}),
         "data_quality": artifact.get("data_quality", {}),
         "prediction_intervals": artifact.get("prediction_intervals", {}),
+        "cqr_intervals": artifact.get("cqr_intervals", {}),
+        "interval_method": "cqr" if artifact.get("cqr_intervals") else "residual_conformal",
         "global_feature_importance": artifact.get("global_feature_importance", []),
         "traffic_pattern_summary": artifact.get("traffic_pattern_summary", {}),
         "anomaly_training_period": artifact.get("anomaly_training_period"),
@@ -965,6 +969,40 @@ def _cached_database_probe(ttl_seconds: float = 30.0) -> dict[str, Any]:
     return result
 
 
+_LIVE_FEED_CACHE_LOCK = threading.Lock()
+_LIVE_FEED_CACHE: dict[str, Any] = {"expires": 0.0, "value": None}
+
+
+def _cached_open_meteo_feed(ttl_seconds: float = 600.0) -> dict[str, Any]:
+    now = time.monotonic()
+    with _LIVE_FEED_CACHE_LOCK:
+        if _LIVE_FEED_CACHE["value"] is not None and now < _LIVE_FEED_CACHE["expires"]:
+            return dict(_LIVE_FEED_CACHE["value"])
+    fetched_at = datetime.now(UTC).isoformat()
+    try:
+        rows = fetch_open_meteo_forecast(max_horizon_hours=6, timeout=5.0)
+        result: dict[str, Any] = {
+            "provider": "Open-Meteo",
+            "status": "available",
+            "fetched_at": fetched_at,
+            "horizon_count": len(rows),
+            "next_hours": rows[:4],
+            "error": None,
+        }
+    except (OSError, ValueError, KeyError) as exc:
+        result = {
+            "provider": "Open-Meteo",
+            "status": "unavailable",
+            "fetched_at": fetched_at,
+            "horizon_count": 0,
+            "next_hours": [],
+            "error": f"Live weather forecast feed unavailable ({type(exc).__name__}).",
+        }
+    with _LIVE_FEED_CACHE_LOCK:
+        _LIVE_FEED_CACHE.update({"expires": now + ttl_seconds, "value": dict(result)})
+    return result
+
+
 @app.get("/api/v1/system/monitoring")
 def system_monitoring(horizon: int = 1, target_time: str | None = None) -> dict[str, Any]:
     require_supported_horizon(horizon)
@@ -996,6 +1034,28 @@ def system_monitoring(horizon: int = 1, target_time: str | None = None) -> dict[
         "drift_scope": "Full training vs held-out test retrospective; not measured as of replay.",
         "evaluation_periods": artifact.get("evaluation_periods", {}),
         "sample_counts": artifact.get("row_counts", {}),
+        "interval_method": "cqr" if artifact.get("cqr_intervals") else "residual_conformal",
+        "cqr_intervals": artifact.get("cqr_intervals", {}),
+    }
+
+
+@app.get("/api/v1/system/live-feeds")
+def system_live_feeds() -> dict[str, Any]:
+    """Return cached live Open-Meteo weather status and honest detector feed readiness."""
+    art = store.artifacts.get(1) or {}
+    return {
+        "corridor": "I-94 ATR 301 Westbound (Minneapolis–St Paul)",
+        "interval_method": "cqr" if art.get("cqr_intervals") else "residual_conformal",
+        "weather_feed": _cached_open_meteo_feed(),
+        "traffic_feed": {
+            "provider": "UCI Historical Replay",
+            "mode": "historical_replay",
+            "live_connected": False,
+            "detail": (
+                "No live highway detector stream is connected; MnDOT IRIS and TomTom "
+                "ingestion adapters are available in ml/ingestion/traffic.py."
+            ),
+        },
     }
 
 

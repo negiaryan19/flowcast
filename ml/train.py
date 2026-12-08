@@ -17,6 +17,7 @@ from ml.benchmark import (
     candidate_models,
     evaluate_models_on_test,
     fit_and_measure,
+    optional_challenger_models,
     regression_metrics,
 )
 from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_hourly, load_raw
@@ -95,6 +96,25 @@ def train(horizon: int = 1) -> dict:
         validation_results[name] = result
     champion = min(validation_results, key=lambda name: validation_results[name]["mae"])
     champion_model = trained_models.get(champion)
+
+    optional_validation: dict[str, dict[str, float]] = {}
+    optional_test: dict[str, dict[str, float]] = {}
+    for opt_name, opt_candidate in optional_challenger_models().items():
+        opt_trained, opt_val = fit_and_measure(
+            opt_candidate,
+            split.train[FEATURE_COLUMNS],
+            split.train["target"],
+            split.validation[FEATURE_COLUMNS],
+            split.validation["target"],
+        )
+        optional_validation[opt_name] = opt_val
+        optional_test.update(
+            evaluate_models_on_test(
+                {opt_name: opt_trained},
+                split.test[FEATURE_COLUMNS],
+                split.test["target"],
+            )
+        )
 
     artifact = {
         "schema_version": 2,
@@ -278,6 +298,10 @@ def train(horizon: int = 1) -> dict:
         "monitoring": artifact["monitoring"],
         "prediction_intervals": artifact["prediction_intervals"],
         "cqr_intervals": artifact["cqr_intervals"],
+        "optional_challengers": {
+            "validation": optional_validation,
+            "test": optional_test,
+        },
         "interval_subgroup_coverage": interval_subgroup_coverage(
             split.test, test_predictions, artifact["prediction_intervals"]
         ),

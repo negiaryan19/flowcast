@@ -8,6 +8,7 @@ import type {
   ForecastIdentity,
   ForecastExplanation,
   HistoryPoint,
+  LiveFeedStatus,
   ModelMetadata,
   ScenarioLogEntry,
   ShapForecastExplanation,
@@ -183,6 +184,8 @@ export const loadSystemMonitoring = (context: ForecastIdentity) =>
   request<SystemMonitoring>(
     `/api/v1/system/monitoring?${forecastQuery(context)}`,
   );
+export const loadLiveFeeds = () =>
+  request<LiveFeedStatus>("/api/v1/system/live-feeds");
 export const getCopilotStatus = () =>
   request<CopilotStatus>("/api/v1/copilot/status");
 export const getCopilotHistory = () =>

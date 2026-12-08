@@ -24,6 +24,16 @@ type Forecast = {
       class_probabilities?: number[] | null;
     }
   >;
+  sequence_fallback_reason?: string;
+};
+type AnomalyEvent = {
+  road_id: string;
+  road_name: string;
+  timestamp: string;
+  avg_speed: number;
+  baseline_speed: number;
+  speed_drop_pct: number;
+  severity: string;
 };
 type History = {
   timestamp: string;
@@ -105,9 +115,13 @@ export function Northline() {
   const [summaryAttempt, setSummaryAttempt] = useState(0);
   const [road, setRoad] = useState("NL-001");
   const [horizon, setHorizon] = useState(30);
+  const [modelFamily, setModelFamily] = useState<"classical" | "sequence">(
+    "classical",
+  );
   const [issue, setIssue] = useState("");
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [history, setHistory] = useState<History[]>([]);
+  const [anomalies, setAnomalies] = useState<AnomalyEvent[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [analyticsView, setAnalyticsView] = useState<AnalyticsView>("forecast");
@@ -153,6 +167,7 @@ export function Northline() {
       horizon: String(horizon),
     });
     if (issue) query.set("issue_time", issue);
+    if (modelFamily === "sequence") query.set("model_family", "sequence");
     Promise.all([
       request<Forecast>(`/api/v1/northline/forecast?${query}`, {
         signal: controller.signal,
@@ -161,11 +176,16 @@ export function Northline() {
         `/api/v1/northline/history?road_id=${encodeURIComponent(road)}&limit=48`,
         { signal: controller.signal },
       ),
+      request<{ events: AnomalyEvent[] }>(
+        `/api/v1/northline/anomalies?road_id=${encodeURIComponent(road)}&limit=5`,
+        { signal: controller.signal },
+      ).catch(() => ({ events: [] })),
     ])
-      .then(([value, rows]) => {
+      .then(([value, rows, anomalyData]) => {
         if (!controller.signal.aborted) {
           setForecast(value);
           setHistory(rows);
+          setAnomalies(anomalyData?.events ?? []);
           const day = value.identity.issue_time.slice(0, 10);
           setRangeStart(day);
           setRangeEnd(day);
@@ -178,7 +198,7 @@ export function Northline() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [summary, road, horizon, issue]);
+  }, [summary, road, horizon, issue, modelFamily]);
   if (summaryError) {
     return (
       <section
@@ -272,6 +292,19 @@ export function Northline() {
             onChange={(e) => setIssue(e.target.value)}
           />
         </label>
+        <label>
+          Volume model family{" "}
+          <select
+            aria-label="Volume model family"
+            value={modelFamily}
+            onChange={(e) =>
+              setModelFamily(e.target.value as "classical" | "sequence")
+            }
+          >
+            <option value="classical">Classical (GBDT)</option>
+            <option value="sequence">Deep Sequence (BiLSTM / GRU)</option>
+          </select>
+        </label>
         <button onClick={() => setIssue("")}>Latest recorded context</button>
       </div>
       <div
@@ -336,6 +369,11 @@ export function Northline() {
               Issued: {forecast.identity.issue_time} · Target window starts:{" "}
               {forecast.identity.target_time}
             </p>
+            {forecast.sequence_fallback_reason && (
+              <p role="status">
+                Sequence fallback: {forecast.sequence_fallback_reason}
+              </p>
+            )}
             <div style={{ overflowX: "auto" }}>
               <table>
                 <thead>
@@ -395,6 +433,37 @@ export function Northline() {
             {summary.quality.duplicates_removed.toLocaleString()} duplicates
             removed. Unknown observations are not fabricated.
           </p>
+        )}
+        {anomalies.length > 0 && (
+          <details>
+            <summary>
+              Sudden speed-drop change points ({anomalies.length} recent)
+            </summary>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Observed speed</th>
+                    <th>Trailing baseline</th>
+                    <th>Drop</th>
+                    <th>Severity</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {anomalies.map((event) => (
+                    <tr key={`${event.road_id}-${event.timestamp}`}>
+                      <td>{event.timestamp}</td>
+                      <td>{event.avg_speed} km/h</td>
+                      <td>{event.baseline_speed} km/h</td>
+                      <td>-{event.speed_drop_pct}%</td>
+                      <td>{event.severity}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
         )}
         <details>
           <summary>Recent recorded observations (latest 48 windows)</summary>

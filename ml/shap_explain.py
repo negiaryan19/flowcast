@@ -44,7 +44,10 @@ def explain_with_shap(
     background = pd.DataFrame([reference], columns=columns)
     input_frame = pd.DataFrame([features], columns=columns)
     try:
-        if isinstance(model, (HistGradientBoostingRegressor, RandomForestRegressor)):
+        model_cls = type(model).__name__
+        if isinstance(model, (HistGradientBoostingRegressor, RandomForestRegressor)) or (
+            model_cls == "LGBMRegressor"
+        ):
             explainer = shap.TreeExplainer(model)
         else:
             explainer = shap.Explainer(model, background)
