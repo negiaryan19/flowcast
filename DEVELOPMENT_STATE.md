@@ -19,5 +19,5 @@ Updated 14 December 2026 (Asia/Kolkata) on branch `codex/final-submission` (bran
   - **Vercel UI**: https://flowcast-traffic-operations.vercel.app (live on `21deb2f`).
   - **Render API**: https://flowcast-api-5afd.onrender.com (serves `21deb2fc`, `FLOWCAST_ENV=production`, `FLOWCAST_AUTO_MIGRATE=false`, PostgreSQL schema ready, `models-v0.5.0` residual bundle, `/api/v1/northline/*` HTTP `503` by design).
   - **Hosted Gemini**: Live Render `POST /api/v1/copilot/chat` succeeded (`HTTP 200`) with grounded tool execution (`get_traffic_forecast` / `compare_models`).
-  - **Release asset pin deferral**: `Dockerfile` and `.github/workflows/ci.yml` continue pinning downloadable release `models-v0.5.0` (`0233075a...`) until `models-v0.6.0` is uploaded to GitHub Releases so PR CI stays downloadable and green.
+  - **Model prerelease published (15 December)**: `models-v0.6.0` is available on GitHub Releases. Docker and CI now pin its verified SHA-256 `70e3f4d560877c185091566ab020df849b5ee21dd2cb0fc30e2675c907031027`. Production still uses the prior application deployment until source merge/deploy and hosted verification.
 - **Unresolved mentor/scope decisions**: Formal sign-off on Northline `macro-F1 >= 0.80` & `ROC-AUC >= 0.75` shortfalls, local-only Northline handover, confirmed submission deadline, and aggregate vs per-horizon grading.
