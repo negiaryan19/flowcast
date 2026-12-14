@@ -18,6 +18,19 @@ CQR_LEVEL_PAIRS: dict[float, tuple[float, float]] = {
 }
 
 
+def active_interval_calibration(artifact: Mapping[str, Any]) -> dict[str, Any]:
+    """Expose evaluation for the exact interval method that serving will use."""
+    has_models = bool(artifact.get("quantile_models"))
+    has_calibration = bool(artifact.get("cqr_intervals"))
+    if has_models != has_calibration:
+        raise ValueError("Incomplete CQR artifact: quantile models and calibration are required")
+    method = "cqr" if has_models else "residual_conformal"
+    return {
+        "method": method,
+        "levels": artifact.get("cqr_intervals" if has_models else "prediction_intervals", {}),
+    }
+
+
 def calibrate_intervals(
     validation_actual: pd.Series,
     validation_predicted: np.ndarray,
@@ -160,7 +173,11 @@ def forecast_intervals(
     feature_columns: Sequence[str] | None = None,
 ) -> dict[str, dict[str, float]]:
     """Apply CQR quantile bands when available, else fallback to symmetric residual bands."""
-    if quantile_models and cqr_calibration and feature_row is not None:
+    if bool(quantile_models) != bool(cqr_calibration):
+        raise ValueError("Incomplete CQR artifact: quantile models and calibration are required")
+    if quantile_models and cqr_calibration:
+        if feature_row is None:
+            raise ValueError("CQR intervals require forecast features")
         columns = list(feature_columns) if feature_columns else None
         frame = (
             feature_row
@@ -202,6 +219,8 @@ def interval_subgroup_coverage(
     frame: pd.DataFrame,
     predicted: np.ndarray,
     calibration: dict[str, dict[str, float]],
+    *,
+    quantiles: Mapping[str, np.ndarray] | None = None,
 ) -> dict[str, dict[str, dict[str, float | int]]]:
     """Audit empirical interval coverage across traffic volumes and target hours."""
     if len(frame) != len(predicted) or frame.empty:
@@ -226,9 +245,14 @@ def interval_subgroup_coverage(
     }
     report: dict[str, dict[str, dict[str, float | int]]] = {}
     for level, item in calibration.items():
-        quantile = float(item["quantile"])
-        lower = np.maximum(0.0, pred - quantile)
-        upper = pred + quantile
+        if quantiles is not None:
+            adjustment = float(item["quantile_adjustment"])
+            lower = np.maximum(0.0, quantiles[f"{item['lower_quantile']:g}"] - adjustment)
+            upper = np.maximum(lower, quantiles[f"{item['upper_quantile']:g}"] + adjustment)
+        else:
+            quantile = float(item["quantile"])
+            lower = np.maximum(0.0, pred - quantile)
+            upper = pred + quantile
         covered = (actual >= lower) & (actual <= upper)
         report[level] = {
             name: {

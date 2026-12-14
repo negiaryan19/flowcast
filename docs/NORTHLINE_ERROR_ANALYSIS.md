@@ -1,6 +1,13 @@
 # Northline Multi-Horizon Error and Calibration Analysis
 
-All results use the held-out test partition. Volume is vehicles per 30-minute window. Subgroups are diagnostic slices of the same test predictions, not model-selection data.
+All results use the held-out test partition. Volume is vehicles per 30-minute window. Subgroups are diagnostic slices of the same test predictions, not model-selection data. This historical test split has been inspected across development cycles rather than remaining an untouched holdout; treat these metrics as internal diagnostic evidence until evaluated on a newer temporal slice.
+
+**Threshold status:** `congestion_level` macro-F1 (`0.759`–`0.769` vs `>= 0.80`) and `accident_risk` ROC-AUC (`0.543`–`0.597` vs `>= 0.75`, positive rate `0.84%–0.85%`, PR-AUC `0.015–0.023`) remain **open unmet targets** after the train/validation challenger study (`scripts/evaluate_northline_candidates.py`).
+
+The [15 December history-feature follow-up](NORTHLINE_ML_TARGET_FOLLOWUP.md)
+adds 16 candidate fits and five passing feature-integrity regression cases.
+Validation risk ROC-AUC improves to `0.5840–0.5996`, while both required thresholds
+remain unmet. Serving models and the historical test results below are unchanged.
 
 ## 30 minutes
 

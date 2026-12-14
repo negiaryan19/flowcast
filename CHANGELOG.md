@@ -2,6 +2,14 @@
 
 All notable changes to FlowCast are documented in this file.
 
+## [0.4.0] / Bundle `0.6.0` — Final Submission Release Stabilization (2026-12-08 / 2026-12-14)
+
+- **Northline model-context consistency (`api/northline.py`, `ml/northline/service.py`, `Northline.tsx`)**: Added explicit `analysis_context` (`model_family`, `model`, `model_version`, `target_time`), capability gating disabling classical SHAP/scenarios/errors on deep sequence predictions, HTTP `409` rejection on stale contexts, resolved fallback reporting (`fallback_used`), and export identity retention.
+- **Active interval & CQR metadata parity (`ml/intervals.py`, `ml/train.py`, `api/main.py`, `frontend/src/lib/intervals.ts`)**: Allocated `0.6.0-h{1..24}` UCI artifacts with CQR intervals (`91.96% / 754.45` at `+1h` 90%) and separate `cqr_subgroup_coverage`, rejecting partial CQR artifacts and synchronizing Overview + System Health to the active served method.
+- **Live Open-Meteo `UTC` weather clock (`ml/ingestion/weather.py`, `api/main.py`)**: Anchored upcoming forecast rows strictly at `>= request instant` with `UTC` timestamps, DST ambiguity checks, empty-window `unavailable` handling, and explicit corridor/fetch timezone display.
+- **Reproducible packaging & smoke parity (`scripts/package_release_bundle.py`, `scripts/production_smoke.py`, `frontend/vite.config.ts`)**: Staged deterministic `flowcast-models-v0.6.0.clean.tar.gz` + external provenance manifests, embedded frontend build SHA/version meta tags, and extended smoke checks.
+- **Validation screening & Copilot diagnostics (`scripts/evaluate_northline_candidates.py`, `api/copilot.py`)**: Documented 4-horizon bounded validation screening for open unmet Northline targets and added sanitized Google HTTP error classification (`_classify_gemini_http_error`).
+
 ## [0.4.0] — FlowCast V2 (2026-12-01 / 2026-12-02)
 
 ### Machine Learning & Evaluation Engine

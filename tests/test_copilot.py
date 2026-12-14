@@ -503,3 +503,71 @@ def test_northline_tools_render_grounded_metrics_and_separation(monkeypatch) -> 
         in reply["answer"]
     )
     assert "trails classical" in reply["answer"]
+
+
+@pytest.mark.parametrize(
+    "status,payload,expected_fragment",
+    [
+        (403, {"error": None}, "denied access"),
+        (403, {"error": ["private upstream value"]}, "denied access"),
+        (403, {"error": {"details": None}}, "denied access"),
+        (
+            403,
+            {
+                "error": {
+                    "message": "free tier is not available for this project",
+                    "details": [],
+                }
+            },
+            "billing",
+        ),
+        (
+            403,
+            {
+                "error": {
+                    "message": "referrer secret-value-ignored",
+                    "details": [{"reason": "API_KEY_HTTP_REFERRER_BLOCKED"}],
+                }
+            },
+            "HTTP-referrer restrictions",
+        ),
+        (
+            403,
+            {
+                "error": {
+                    "message": "secret-project-id",
+                    "details": [{"reason": "SERVICE_DISABLED"}],
+                }
+            },
+            "disabled in the key's project",
+        ),
+    ],
+)
+def test_gemini_error_classifier_distinguishes_modes_without_leaking_text(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    payload: dict,
+    expected_fragment: str,
+) -> None:
+    import io
+    import json
+
+    raw = json.dumps(payload).encode("utf-8")
+
+    def denied(*_args, **_kwargs):
+        raise url_error.HTTPError(
+            "https://generativelanguage.googleapis.com/redacted",
+            status,
+            "Forbidden",
+            None,
+            io.BytesIO(raw),
+        )
+
+    monkeypatch.setattr(copilot.url_request, "urlopen", denied)
+    with pytest.raises(copilot.CopilotUnavailableError) as exc_info:
+        copilot._call_gemini({}, "secret-key-never-shown", "gemini-2.5-flash")
+    msg = str(exc_info.value)
+    assert expected_fragment in msg
+    assert "secret-value-ignored" not in msg
+    assert "secret-project-id" not in msg
+    assert "secret-key-never-shown" not in msg

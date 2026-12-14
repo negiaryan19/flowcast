@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { loadLiveFeeds, loadSystemMonitoring } from "../api";
 import { modelName, number, sourceTime } from "../lib/format";
+import { activeCalibration } from "../lib/intervals";
 import type {
   ForecastIdentity,
   LiveFeedStatus,
@@ -42,6 +43,7 @@ export function SystemHealth({ context }: { context: ForecastIdentity }) {
 
   const champVal = data.evaluation.validation[data.champion];
   const drift = data.monitoring;
+  const calibration = activeCalibration(data);
 
   return (
     <div className="health-stack">
@@ -109,13 +111,13 @@ export function SystemHealth({ context }: { context: ForecastIdentity }) {
         <div className="mini-stat-card">
           <span>Uncertainty calibration</span>
           <strong>
-            {data.interval_method === "cqr"
-              ? "CQR Quantile (P10/P50/P90)"
+            {calibration.method === "cqr"
+              ? "Conformalized quantile regression"
               : "Symmetric Conformal"}
           </strong>
           <small>
-            {data.cqr_intervals?.["90"]
-              ? `90% test cov ${data.cqr_intervals["90"].test_coverage}% · width ${number(data.cqr_intervals["90"].mean_width)} veh/h`
+            {calibration.levels["90"]
+              ? `90% test cov ${calibration.levels["90"].test_coverage.toFixed(2)}% · width ${number(calibration.levels["90"].mean_width, 2)} veh/h`
               : "Calibrated on held-out split"}
           </small>
         </div>
@@ -131,6 +133,27 @@ export function SystemHealth({ context }: { context: ForecastIdentity }) {
             <small>
               {liveFeeds.weather_feed.provider} ·{" "}
               {liveFeeds.traffic_feed.provider}
+              {liveFeeds.weather_feed.status !== "available" &&
+                ` · ${liveFeeds.weather_feed.error ?? "Feed unavailable"}`}
+              {liveFeeds.weather_feed.next_hours[0] && (
+                <>
+                  {" "}
+                  · Weather target{" "}
+                  {new Date(
+                    liveFeeds.weather_feed.next_hours[0].target_time,
+                  ).toLocaleString("en-US", {
+                    timeZone: "America/Chicago",
+                    timeZoneName: "short",
+                  })}
+                </>
+              )}
+              {liveFeeds.weather_feed.fetched_at && (
+                <>
+                  {" "}
+                  · Fetched{" "}
+                  {new Date(liveFeeds.weather_feed.fetched_at).toISOString()}
+                </>
+              )}
             </small>
           </div>
         )}

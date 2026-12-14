@@ -14,7 +14,13 @@ from ml.benchmark import regression_metrics
 from ml.data import FEATURE_COLUMNS, build_features, chronological_split, clean_hourly, load_raw
 from ml.download_data import CSV_PATH
 from ml.forecast import select_forecast
-from ml.intervals import calibrate_intervals
+from ml.intervals import (
+    active_interval_calibration,
+    calibrate_cqr_intervals,
+    calibrate_intervals,
+    interval_subgroup_coverage,
+    predict_quantile_bounds,
+)
 from ml.shap_explain import explain_with_shap
 from ml.train import SUPPORTED_HORIZONS, artifact_path, predict_champion, report_path
 from ml.validation import verify_chronological_split
@@ -93,3 +99,31 @@ def test_submission_artifact_matches_data_evaluation_and_explanations(hourly, ho
         assert interval["test_count"] == len(split.test)
         assert 0 <= interval["test_coverage"] <= 100
         assert interval["mean_width"] > 0
+
+    active = active_interval_calibration(artifact)
+    if artifact.get("cqr_intervals"):
+        assert active["method"] == "cqr"
+        cal_q = predict_quantile_bounds(
+            artifact["quantile_models"], split.calibration, feature_columns=FEATURE_COLUMNS
+        )
+        test_q = predict_quantile_bounds(
+            artifact["quantile_models"], split.test, feature_columns=FEATURE_COLUMNS
+        )
+        recomputed_cqr = calibrate_cqr_intervals(
+            split.calibration["target"], cal_q, split.test["target"], test_q
+        )
+        for level in ("80", "90", "95"):
+            assert recomputed_cqr[level] == pytest.approx(artifact["cqr_intervals"][level])
+            assert recomputed_cqr[level] == pytest.approx(report["cqr_intervals"][level])
+        if "cqr_subgroup_coverage" in report:
+            assert report["interval_subgroup_coverage_method"] == "residual_conformal"
+            expected_cqr_subgroups = interval_subgroup_coverage(
+                split.test, predicted, artifact["cqr_intervals"], quantiles=test_q
+            )
+            assert set(report["cqr_subgroup_coverage"]) == set(expected_cqr_subgroups)
+            for level, groups in expected_cqr_subgroups.items():
+                assert set(report["cqr_subgroup_coverage"][level]) == set(groups)
+                for group, stats in groups.items():
+                    assert report["cqr_subgroup_coverage"][level][group] == pytest.approx(stats)
+    else:
+        assert active["method"] == "residual_conformal"

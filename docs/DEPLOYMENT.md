@@ -10,13 +10,13 @@ docker compose up --build
 
 The dashboard is served at `http://localhost:5173` and the API at `http://localhost:8000`.
 
-Root `.dockerignore` allowlists only runtime source, `config/`, `db/`, and `scripts/install_model_bundle.py` (excluding local `artifacts/`, `data/`, `reports/`, `docs/`, and `.env`), while the root `Dockerfile` downloads and SHA-256-verifies the UCI V2 model bundle (`scripts/install_model_bundle.py`, release `models-v0.5.0`) so clean remote Docker and Render deployments (`render.yaml`) build quickly without pre-built host binaries or training inside container builds. Northline assignment datasets and artifacts are not bundled into the public cloud container, so `/api/v1/northline/*` routes fail closed with HTTP `503` in hosted builds while UCI V2 forecasting runs live. The container runs as non-root `flowcast`, checks `/health/ready`, and listens on `${PORT:-8000}`.
+Root `.dockerignore` allowlists only runtime source, `config/`, `db/`, and `scripts/install_model_bundle.py` (excluding local `artifacts/`, `data/`, `reports/`, `docs/`, and `.env`), while the root `Dockerfile` downloads and SHA-256-verifies the UCI model bundle (`scripts/install_model_bundle.py`). Docker and CI now pin the published `models-v0.6.0` CQR prerelease (`flowcast-models-v0.6.0.clean.tar.gz`), SHA-256 `70e3f4d560877c185091566ab020df849b5ee21dd2cb0fc30e2675c907031027`. The application deployment is still the prior release until the submission source is merged and deployed. Packaging provenance is recorded in the external release manifest; the training source commit is explicitly unknown. Northline assignment datasets and artifacts are not bundled into the public cloud container, so `/api/v1/northline/*` routes fail closed with HTTP `503` in hosted builds while UCI forecasting runs live. The container runs as non-root `flowcast`, checks `/health/ready`, and listens on `${PORT:-8000}`.
 
 ## Vercel Frontend + Hosted API Deployment
 
 FlowCast splits cleanly between a static React/Vite frontend (deployable to Vercel Hobby/Pro) and a Python FastAPI + scikit-learn/SHAP backend:
 
-- **Why the API hosts outside Vercel Serverless**: Installed ML dependencies (`scikit-learn`, `scipy`, `shap`, `pandas`, `numpy`) plus multi-horizon `.joblib` artifacts (~28.3 MiB combined locally) exceed Vercel Python serverless unzipped bundle size limits. Host FastAPI on Cloud Run, Render (`render.yaml`), Fly.io, Railway, or a Docker VM using the root `Dockerfile`.
+- **Why the API hosts outside Vercel Serverless**: Installed ML dependencies (`scikit-learn`, `scipy`, `shap`, `pandas`, `numpy`) plus multi-horizon `.joblib` artifacts (~35.6 MiB combined locally for `0.6.0`) exceed Vercel Python serverless unzipped bundle size limits. Host FastAPI on Cloud Run, Render (`render.yaml`), Fly.io, Railway, or a Docker VM using the root `Dockerfile`.
 - **Frontend (`frontend/`) on Vercel**:
   1. Set Vercel Root Directory to `frontend` (includes `frontend/vercel.json` SPA routing rewrite).
   2. Set `VITE_API_URL` in Vercel Project Settings to your HTTPS backend origin (or add `/api/:path*` + `/health` destination rewrites in `frontend/vercel.json`).

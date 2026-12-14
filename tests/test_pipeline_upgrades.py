@@ -317,8 +317,10 @@ def test_live_feeds_endpoint_caches_and_handles_offline_failures(monkeypatch) ->
         lambda **kwargs: [
             {
                 "source": "open-meteo",
-                "issued_at": "2026-12-08T12:00:00",
-                "target_time": "2026-12-08T13:00:00",
+                "issued_at": kwargs["issued_at"],
+                "target_time": (
+                    pd.Timestamp(kwargs["issued_at"]) + pd.Timedelta(hours=1)
+                ).isoformat(),
                 "horizon_hours": 1.0,
                 "temp": 273.15,
                 "temp_celsius": 0.0,

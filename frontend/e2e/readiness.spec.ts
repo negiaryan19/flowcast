@@ -420,7 +420,7 @@ test("dashboard errors are retryable and charts use the stored interval", async 
   await expect(page.getByRole("alert")).toContainText("Test data outage");
   fail = false;
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.locator(".chart-band-legend strong")).toHaveText(
+  await expect(page.locator(".chart-band-legend strong").first()).toHaveText(
     "111–9,999",
   );
   await expect(page.locator(".forecast-interval strong")).toHaveText(

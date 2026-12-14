@@ -474,6 +474,10 @@ def test_northline_api_secondary_routes_and_upload_guards(monkeypatch, northline
     from api.main import app
     from ml.northline import service
 
+    monkeypatch.setattr(service, "forecast", lambda *args, **kwargs: {
+        "analysis_context": {"model_family": "classical"},
+        "analysis_capabilities": {"explanation": True, "monitoring": True},
+    })
     monkeypatch.setattr(service, "evaluation", lambda horizon: {"horizon_minutes": int(horizon)})
     monkeypatch.setattr(
         service,

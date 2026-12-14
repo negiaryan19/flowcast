@@ -41,6 +41,7 @@ from api.northline import router as northline_router
 from api.observability import request_metrics
 from api.runtime import SERVICE_VERSION, build_metadata, commit_sha
 from ml.ingestion.weather import fetch_open_meteo_forecast
+from ml.intervals import active_interval_calibration
 
 load_local_env()
 
@@ -531,6 +532,12 @@ def model_metadata(horizon: int = 1) -> dict[str, Any]:
         if model_file.is_file()
         else artifact.get("artifact_size_kb")
     )
+    active_cal = active_interval_calibration(artifact)
+    active_subgroups = artifact.get(
+        "cqr_subgroup_coverage"
+        if active_cal["method"] == "cqr"
+        else "interval_subgroup_coverage"
+    )
     return {
         "model_version": artifact["model_version"],
         "model_name": artifact["champion"],
@@ -553,7 +560,11 @@ def model_metadata(horizon: int = 1) -> dict[str, Any]:
         "data_quality": artifact.get("data_quality", {}),
         "prediction_intervals": artifact.get("prediction_intervals", {}),
         "cqr_intervals": artifact.get("cqr_intervals", {}),
-        "interval_method": "cqr" if artifact.get("cqr_intervals") else "residual_conformal",
+        "interval_method": active_cal["method"],
+        "interval_calibration": active_cal,
+        "interval_subgroup_coverage": active_subgroups,
+        "interval_subgroup_coverage_method": active_cal["method"] if active_subgroups else None,
+        "cqr_subgroup_coverage": artifact.get("cqr_subgroup_coverage", {}),
         "global_feature_importance": artifact.get("global_feature_importance", []),
         "traffic_pattern_summary": artifact.get("traffic_pattern_summary", {}),
         "anomaly_training_period": artifact.get("anomaly_training_period"),
@@ -979,12 +990,25 @@ def _cached_open_meteo_feed(ttl_seconds: float = 600.0) -> dict[str, Any]:
         if _LIVE_FEED_CACHE["value"] is not None and now < _LIVE_FEED_CACHE["expires"]:
             return dict(_LIVE_FEED_CACHE["value"])
     fetched_at = datetime.now(UTC).isoformat()
+    cache_seconds = ttl_seconds
     try:
-        rows = fetch_open_meteo_forecast(max_horizon_hours=6, timeout=5.0)
+        rows = fetch_open_meteo_forecast(
+            max_horizon_hours=6, timeout=5.0, issued_at=fetched_at
+        )
+        if not rows:
+            raise ValueError("No upcoming weather targets returned")
+        first_target = datetime.fromisoformat(rows[0]["target_time"])
+        if first_target.tzinfo is None:
+            raise ValueError("Weather target timestamp must include a timezone")
+        # Refresh at the first target instant so "next hours" never becomes past weather.
+        cache_seconds = min(
+            cache_seconds, max(0.0, (first_target - datetime.now(UTC)).total_seconds())
+        )
         result: dict[str, Any] = {
             "provider": "Open-Meteo",
             "status": "available",
             "fetched_at": fetched_at,
+            "timezone": "UTC",
             "horizon_count": len(rows),
             "next_hours": rows[:4],
             "error": None,
@@ -994,12 +1018,13 @@ def _cached_open_meteo_feed(ttl_seconds: float = 600.0) -> dict[str, Any]:
             "provider": "Open-Meteo",
             "status": "unavailable",
             "fetched_at": fetched_at,
+            "timezone": "UTC",
             "horizon_count": 0,
             "next_hours": [],
             "error": f"Live weather forecast feed unavailable ({type(exc).__name__}).",
         }
     with _LIVE_FEED_CACHE_LOCK:
-        _LIVE_FEED_CACHE.update({"expires": now + ttl_seconds, "value": dict(result)})
+        _LIVE_FEED_CACHE.update({"expires": now + cache_seconds, "value": dict(result)})
     return result
 
 
@@ -1034,7 +1059,8 @@ def system_monitoring(horizon: int = 1, target_time: str | None = None) -> dict[
         "drift_scope": "Full training vs held-out test retrospective; not measured as of replay.",
         "evaluation_periods": artifact.get("evaluation_periods", {}),
         "sample_counts": artifact.get("row_counts", {}),
-        "interval_method": "cqr" if artifact.get("cqr_intervals") else "residual_conformal",
+        "interval_method": active_interval_calibration(artifact)["method"],
+        "interval_calibration": active_interval_calibration(artifact),
         "cqr_intervals": artifact.get("cqr_intervals", {}),
     }
 
@@ -1045,7 +1071,7 @@ def system_live_feeds() -> dict[str, Any]:
     art = store.artifacts.get(1) or {}
     return {
         "corridor": "I-94 ATR 301 Westbound (Minneapolis–St Paul)",
-        "interval_method": "cqr" if art.get("cqr_intervals") else "residual_conformal",
+        "interval_method": active_interval_calibration(art)["method"],
         "weather_feed": _cached_open_meteo_feed(),
         "traffic_feed": {
             "provider": "UCI Historical Replay",

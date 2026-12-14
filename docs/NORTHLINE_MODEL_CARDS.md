@@ -42,10 +42,7 @@ outside Git; source hashes and artifact hashes are recorded in the local manifes
 | 90 | Accident risk | Balanced Logistic Regression | ROC-AUC 0.543, PR-AUC 0.015, Brier 0.01047 |
 | 120 | Accident risk | XGBoost | ROC-AUC 0.558, PR-AUC 0.015, Brier 0.01059 |
 
-Volume meets the PRD MAPE goal. Congestion and risk do not meet their PRD thresholds. Accident
-windows are about 0.85% of known windows, so PR-AUC, calibration and positive-class recall must
-be considered with ROC-AUC. Travel time is a supplied derived label rather than independent GPS
-ground truth.
+Volume meets the PRD MAPE goal. Congestion (`0.759–0.769` test vs `>= 0.80` target) and accident risk (`0.543–0.597` test vs `>= 0.75` target) remain **open unmet required targets**. A bounded validation-only screening (`scripts/evaluate_northline_candidates.py`) confirmed `balanced_extra_trees` and `regularized_balanced_boosting` did not exceed validation incumbents (`0.751–0.758` macro-F1; `0.565–0.584` risk ROC-AUC). Accident windows are ~0.84%–1.08% of known windows, so PR-AUC (`0.015–0.023`), Brier score, and prevalence must be read alongside ROC-AUC. Because the historical test split has been inspected during development, future model promotion requires an untouched temporal holdout. Travel time is a supplied derived label rather than independent GPS ground truth.
 
 ## Sequence benchmark cards
 

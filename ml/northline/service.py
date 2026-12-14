@@ -91,11 +91,10 @@ def sequence_bundle(horizon, architecture=None):
 
 def sequence_forecast(road_id, horizon, issue_time=None, architecture=None):
     """Run deterministic PyTorch sequence inference for one Northline segment."""
-    import torch
-
     row = selected_row(road_id, horizon, issue_time)
     issue_ts = row.iloc[0].issue_time
     bundle = sequence_bundle(horizon, architecture)
+    import torch
     seq_len = bundle["length"]
     causal = causal_feature_table(horizon)
     segment = causal.loc[causal.road_id.eq(road_id) & causal.issue_time.le(issue_ts)].sort_values(
@@ -265,6 +264,10 @@ def forecast(road_id, horizon, issue_time=None, weather=None, model_family="clas
 
 
 def forecast_from_row(row, horizon, weather=None, *, model_family="classical"):
+    if model_family not in ("classical", "sequence"):
+        raise ValueError("Unsupported model family")
+    if weather and model_family == "sequence":
+        raise ValueError("Weather scenarios require selecting the classical volume model.")
     road_id = str(row.iloc[0].road_id)
     identity = {
         "road_id": road_id,
@@ -292,6 +295,7 @@ def forecast_from_row(row, horizon, weather=None, *, model_family="classical"):
             "units": UNITS[target],
             "model": bundle["champion"],
             "model_version": bundle["version"],
+            "model_family": "classical",
             "class_probabilities": probabilities,
             "prediction_intervals": {
                 level: [value - radius, value + radius]
@@ -307,27 +311,73 @@ def forecast_from_row(row, horizon, weather=None, *, model_family="classical"):
                 "interpretation": "model estimate under changed available-weather inputs",
             }
     if model_family == "sequence":
-        if weather:
-            result["sequence_fallback_reason"] = (
-                "Weather scenario overrides use classical counterfactual models."
+        try:
+            seq = sequence_forecast(
+                road_id, horizon, issue_time=row.iloc[0].issue_time.isoformat()
             )
-        else:
-            try:
-                seq = sequence_forecast(
-                    road_id, horizon, issue_time=row.iloc[0].issue_time.isoformat()
-                )
-                result["targets"]["traffic_volume"].update(
-                    {
-                        "forecast": seq["forecast"],
-                        "model": seq["model"],
-                        "model_version": seq["model_version"],
-                        "prediction_intervals": seq["prediction_intervals"],
-                        "sequence_length": seq["sequence_length"],
-                    }
-                )
-            except (FileNotFoundError, RuntimeError, ValueError) as exc:
-                result["sequence_fallback_reason"] = str(exc)
+            result["targets"]["traffic_volume"].update(
+                {
+                    "forecast": seq["forecast"],
+                    "model": seq["model"],
+                    "model_version": seq["model_version"],
+                    "model_family": "sequence",
+                    "prediction_intervals": seq["prediction_intervals"],
+                    "sequence_length": seq["sequence_length"],
+                }
+            )
+        except (FileNotFoundError, RuntimeError, ValueError) as exc:
+            result["sequence_fallback_reason"] = str(exc)
+    result["fallback_used"] = bool(result.get("sequence_fallback_reason"))
+    volume = result["targets"]["traffic_volume"]
+    classical = volume["model_family"] == "classical"
+    volume_bundle = artifact(horizon, "traffic_volume")
+    result["analysis_context"] = {
+        **identity,
+        "target": "traffic_volume",
+        "model_family": volume["model_family"],
+        "model": volume["model"],
+        "model_version": volume["model_version"],
+    }
+    result["analysis_capabilities"] = {
+        "explanation": classical and volume_bundle["model"] is not None
+        and volume["model"] not in ("linear", "numpy_gradient_descent"),
+        "scenario": classical and volume_bundle["model"] is not None,
+        "monitoring": classical,
+    }
     return result
+
+
+class AnalysisContextError(ValueError):
+    """The displayed model selection no longer matches the serving artifact."""
+
+
+def analyze(kind, road_id, horizon, issue_time, *, model_family="classical",
+            model_version=None, model=None, target_time=None, weather=None):
+    """Bind every analysis to the actual volume model; never substitute a model silently."""
+    if kind not in ("explanation", "scenario", "monitoring"):
+        raise ValueError("Unknown analysis")
+    selected = forecast(road_id, horizon, issue_time, model_family=model_family)
+    context = selected["analysis_context"]
+    expected = {"model_family": model_family, "model_version": model_version,
+                "model": model, "target_time": target_time}
+    if any(value is not None and context[key] != value for key, value in expected.items()):
+        raise AnalysisContextError("Selected Northline model changed. Refresh the forecast.")
+    if not selected["analysis_capabilities"][kind]:
+        return {
+            "available": False,
+            "analysis_context": context,
+            "reason": (
+                "This analysis is unavailable for the selected volume model. "
+                "Select a supported classical model to use this analysis."
+            ),
+        }
+    if kind == "scenario":
+        result = forecast(road_id, horizon, issue_time, weather)
+    elif kind == "explanation":
+        result = explanation(road_id, horizon, issue_time)
+    else:
+        result = monitoring(road_id, horizon, issue_time)
+    return {**result, "analysis_context": context}
 
 
 def forecast_uploaded(observations_frame, road_id, horizon):
@@ -658,6 +708,7 @@ def monitoring(road_id, horizon, as_of):
         minutes=30
     )
     cfg_mon = load_config()["monitoring"]
+    bundle = artifact(horizon, "traffic_volume")
     window_start = moment - pd.Timedelta(days=int(cfg_mon["window_days"]))
     selected = predictions.loc[
         predictions.road_id.eq(road_id)
@@ -668,6 +719,8 @@ def monitoring(road_id, horizon, as_of):
     result = {
         "road_id": road_id,
         "horizon_minutes": horizon,
+        "model": bundle["champion"],
+        "model_version": bundle["version"],
         "as_of": moment.isoformat(),
         "window_start": window_start.isoformat(),
         "sample_count": len(selected),

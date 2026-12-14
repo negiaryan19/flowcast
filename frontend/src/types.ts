@@ -295,6 +295,7 @@ export type SystemMonitoring = {
     test: Record<string, Metric>;
   };
   interval_method?: string;
+  interval_calibration?: IntervalCalibration;
   cqr_intervals?: Record<
     string,
     {
@@ -303,6 +304,20 @@ export type SystemMonitoring = {
       test_coverage: number;
       mean_width: number;
       p50_mae?: number;
+    }
+  >;
+};
+
+export type IntervalCalibration = {
+  method: "cqr" | "residual_conformal";
+  levels: Record<
+    string,
+    {
+      level: number;
+      test_coverage: number;
+      mean_width: number;
+      calibration_count?: number;
+      test_count?: number;
     }
   >;
 };
@@ -358,6 +373,9 @@ export type CopilotChatResponse = {
 };
 
 export type ModelMetadata = {
+  interval_calibration?: IntervalCalibration;
+  interval_method?: "cqr" | "residual_conformal";
+  cqr_intervals?: IntervalCalibration["levels"];
   model_version: string;
   model_name: string;
   horizon_hours: number;
