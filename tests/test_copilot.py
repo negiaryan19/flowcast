@@ -571,3 +571,20 @@ def test_gemini_error_classifier_distinguishes_modes_without_leaking_text(
     assert "secret-value-ignored" not in msg
     assert "secret-project-id" not in msg
     assert "secret-key-never-shown" not in msg
+def test_truncated_provider_error_keeps_status_fallback():
+    from http.client import IncompleteRead
+    from urllib.error import HTTPError
+
+    from api.copilot import _classify_gemini_http_error
+
+    class TruncatedBody:
+        def read(self, *_args):
+            raise IncompleteRead(b"partial private provider response")
+
+        def close(self):
+            pass
+
+    error = HTTPError("https://provider.invalid", 403, "Forbidden", {}, TruncatedBody())
+    message = _classify_gemini_http_error(error)
+    assert "denied" in message.lower()
+    assert "private" not in message

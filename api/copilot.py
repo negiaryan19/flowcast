@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from http.client import IncompleteRead
 from typing import Any
 from urllib import error as url_error
 from urllib import request as url_request
@@ -591,7 +592,7 @@ def _classify_gemini_http_error(exc: url_error.HTTPError) -> str:
                 for item in (details if isinstance(details, list) else [])
                 if isinstance(item, dict)
             ]
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, IncompleteRead):
         pass
 
     if exc.code == 400 and "API_KEY_INVALID" in reason_tokens:

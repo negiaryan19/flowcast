@@ -153,11 +153,16 @@ def run(data_path, artifact_dir, output):
                 if target == "congestion_level":
                     labels = labels.map({name: i for i, name in enumerate(CLASSES)})
                 y = {p: labels.loc[index].to_numpy(dtype=int) for p, index in ids.items()}
+                required_classes = np.arange(4 if target == "congestion_level" else 2)
+                if not np.array_equal(np.unique(y["train"]), required_classes):
+                    raise ValueError(f"{target}: training cohort must contain every target class")
                 transformer = preprocess(columns)
                 xtrain = transformer.fit_transform(frame.loc[ids["train"], columns])
                 xval = transformer.transform(frame.loc[ids["validation"], columns])
                 old_path = artifact_dir / f"h{horizon}" / f"{target}.joblib"
                 incumbent = joblib.load(old_path)
+                if not np.array_equal(incumbent["model"].classes_, required_classes):
+                    raise ValueError(f"{target}: incumbent probability class order is unsupported")
                 old_x = incumbent["preprocessor"].transform(
                     frame.loc[ids["validation"], original_columns]
                 )

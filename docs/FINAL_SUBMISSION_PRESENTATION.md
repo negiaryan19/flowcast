@@ -14,3 +14,5 @@
 10. **Live / Recorded Demo & Handover:** Replay walkthrough, SHAP attribution, weather counterfactuals, Northline 12-view Streamlit + React views, clean source archive & reproducible bundle manifest.
 
 Prepared local deliverables: `artifacts/submission/materials/FlowCast-project-review.pptx` (nine slides with editable tables and speaker notes) and `FlowCast-correctness-walkthrough.webm` (50.76 seconds, silent raw recording). The walkthrough demonstrates actual local CQR/SHAP and Northline sequence/classical behavior. It is supplementary evidence, not the complete seven-minute presentation.
+
+Metric split clarification: congestion 0.759–0.769 and risk AUC 0.543–0.597 are historical test results. The history-feature study used validation only (best new congestion 0.7525–0.7555 for the best candidate at each horizon; best risk per horizon 0.5840–0.5996), with no test scoring or promotion.

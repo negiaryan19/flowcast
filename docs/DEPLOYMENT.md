@@ -39,3 +39,15 @@ FlowCast splits cleanly between a static React/Vite frontend (deployable to Verc
 ## Limits
 
 This repository does not provision cloud infrastructure, DNS, billing, or a managed database. The project owner must supply deployment credentials and confirm the target hosting environment.
+# Frontend/API compatibility and hosted verification
+
+Deploy or roll back the frontend and API as a compatible pair. A new frontend
+rejects analysis responses from older APIs that omit validated model context;
+refreshing cannot repair that version mismatch. Do not bypass the context check.
+
+The Python smoke command checks HTML metadata and the supplied API endpoint
+independently. Before declaring the hosted dashboard verified, also open the
+deployed UI, inspect its browser Network requests, and confirm forecast/model
+requests use the intended backend origin and return the expected CQR version.
+Exercise sign-in, session persistence and saved scenarios on those hosted origins.
+Successful independent smoke probes alone do not prove the UI's API routing.

@@ -132,9 +132,35 @@ def test_monitoring_identifies_evaluated_classical_model(monkeypatch, tmp_path):
     monkeypatch.setattr(
         service,
         "artifact",
-        lambda h, t: {"champion": "gradient_boosting", "version": "northline-1-h30"},
+        lambda h, t: {"champion": "persistence", "version": "northline-1-h30", "model": None},
     )
+    monkeypatch.setattr(service, "feature_table", lambda h: pd.DataFrame({
+        "road_id": ["NL-001"] * 40,
+        "target_time": pd.date_range("2025-05-30", periods=40, freq="30min"),
+        "issue_time": pd.date_range("2025-05-29T23:30", periods=40, freq="30min"),
+        "persistence_traffic_volume": [110.] * 40,
+        "target_traffic_volume": [120.] * 40,
+    }))
     mon = service.monitoring("NL-001", 30, "2025-05-31T23:00:00")
     assert mon["status"] == "available"
-    assert mon["model"] == "gradient_boosting"
+    assert mon["model"] == "persistence"
     assert mon["model_version"] == "northline-1-h30"
+    path = horizon_dir / "test_predictions.csv"
+    replaced = pd.read_csv(path)
+    replaced["forecast"] = 999.
+    replaced.to_csv(path, index=False)
+    with pytest.raises(service.AnalysisContextError, match="does not match"):
+        service.monitoring("NL-001", 30, "2025-05-31T23:00:00")
+
+
+def test_monitoring_preserves_between_slot_cutoff(monkeypatch):
+    import pandas as pd
+
+    monkeypatch.setattr(service, "feature_table", lambda h: pd.DataFrame({
+        "road_id": ["NL-001", "NL-001"],
+        "issue_time": pd.to_datetime(["2025-05-31T23:00", "2025-05-31T23:30"]),
+    }))
+    monkeypatch.setattr(service, "analyze", lambda *args, **kwargs: (args, kwargs))
+    args, kwargs = service.analyze_monitoring("NL-001", 30, "2025-05-31T23:15:00")
+    assert args[-1] == "2025-05-31T23:00:00"
+    assert kwargs["as_of"] == "2025-05-31T23:15:00"

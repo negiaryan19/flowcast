@@ -111,10 +111,11 @@ def anomalies(road_id: str | None = None, limit: int = Query(default=20, ge=1, l
 @router.get("/monitoring")
 def monitoring(
     road_id: str, as_of: str, horizon: Horizon = Horizon.half_hour,
+    issue_time: str | None = None,
     model_family: Literal["classical", "sequence"] = "classical",
     model_version: str | None = None, model: str | None = None, target_time: str | None = None,
 ):
-    return run(service.analyze, "monitoring", road_id, horizon, as_of,
+    return run(service.analyze_monitoring, road_id, horizon, as_of, issue_time=issue_time,
                model_family=model_family, model_version=model_version,
                model=model, target_time=target_time)
 

@@ -90,12 +90,12 @@ uv lock --check
 
 FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= FLOWCAST_VERIFY_ARTIFACTS=true \
 FLOWCAST_VERIFY_NORTHLINE=true \
-/Users/aryannegi/.venvs/flowcast/bin/python -m pytest --ignore=tests/test_postgres_integration.py -ra
+python -m pytest --ignore=tests/test_postgres_integration.py -ra
 
 # Isolated Docker PostgreSQL 17 integration suite
 FLOWCAST_DISABLE_DOTENV=true \
 FLOWCAST_TEST_DATABASE_URL="postgresql://flowcast:flowcast@127.0.0.1:15439/flowcast_test" \
-/Users/aryannegi/.venvs/flowcast/bin/python -m pytest tests/test_postgres_integration.py -ra
+python -m pytest tests/test_postgres_integration.py -ra
 
 cd frontend
 npm audit --audit-level=high
@@ -105,7 +105,7 @@ npm run test:config
 npm run build
 npm run check:bundle
 FLOWCAST_CROSS_BROWSER=true FLOWCAST_VERIFY_NORTHLINE=true \
-FLOWCAST_TEST_PYTHON=/Users/aryannegi/.venvs/flowcast/bin/python npm run test:e2e
+FLOWCAST_TEST_PYTHON=python npm run test:e2e
 ```
 
 Final verification completed on 14 December 2026:
@@ -117,8 +117,8 @@ To reproduce all five UCI `0.6.0` artifacts and stage the deterministic bundle u
 
 ```bash
 FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
-/Users/aryannegi/.venvs/flowcast/bin/python -m ml.train
-/Users/aryannegi/.venvs/flowcast/bin/python -m scripts.package_release_bundle
+python -m ml.train
+python -m scripts.package_release_bundle
 ```
 
 This writes `artifacts/traffic_volume_{1,3,6,12,24}h.joblib` (combined size **37,672,437 bytes / ~35.9 MiB**) and `reports/model_metrics*.json`, plus `artifacts/submission/flowcast-models-v0.6.0.clean.tar.gz`. See [the testing guide](docs/TESTING.md) for isolation rules.
@@ -133,14 +133,14 @@ FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= GEMINI_API_KEY= \
 FLOWCAST_AUTH_DB=/tmp/flowcast-mentor-demo.sqlite3 FLOWCAST_LOG_SCENARIOS=true \
 FLOWCAST_COOKIE_SECURE=false FLOWCAST_COOKIE_SAMESITE=strict \
 FLOWCAST_ALLOW_ORIGINS=http://localhost:5173 \
-/Users/aryannegi/.venvs/flowcast/bin/python -m uvicorn api.main:app --host 127.0.0.1 --port "${FLOWCAST_API_PORT}"
+python -m uvicorn api.main:app --host 127.0.0.1 --port "${FLOWCAST_API_PORT}"
 ```
 
 Verify identity via `curl -sf "http://127.0.0.1:${FLOWCAST_API_PORT}/health/ready"`, then start the frontend:
 
 ```bash
-cd /Users/aryannegi/Desktop/flowcast/frontend
-VITE_API_URL="http://127.0.0.1:${FLOWCAST_API_PORT:-8010}" \
+cd frontend
+VITE_API_URL="http://localhost:${FLOWCAST_API_PORT:-8010}" \
   npm run dev -- --host localhost --port 5173 --strictPort
 ```
 

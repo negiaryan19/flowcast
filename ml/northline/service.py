@@ -352,7 +352,7 @@ class AnalysisContextError(ValueError):
 
 
 def analyze(kind, road_id, horizon, issue_time, *, model_family="classical",
-            model_version=None, model=None, target_time=None, weather=None):
+            model_version=None, model=None, target_time=None, weather=None, as_of=None):
     """Bind every analysis to the actual volume model; never substitute a model silently."""
     if kind not in ("explanation", "scenario", "monitoring"):
         raise ValueError("Unknown analysis")
@@ -376,8 +376,24 @@ def analyze(kind, road_id, horizon, issue_time, *, model_family="classical",
     elif kind == "explanation":
         result = explanation(road_id, horizon, issue_time)
     else:
-        result = monitoring(road_id, horizon, issue_time)
+        result = monitoring(road_id, horizon, as_of if as_of is not None else issue_time)
     return {**result, "analysis_context": context}
+
+
+def analyze_monitoring(road_id, horizon, as_of, *, issue_time=None, **context):
+    """The evidence cutoff need not be an exact forecast issue timestamp."""
+    moment = pd.Timestamp(as_of)
+    if moment.tzinfo is not None:
+        raise ValueError("Use source-local timestamp")
+    if issue_time is None:
+        table = feature_table(horizon)
+        eligible = table.loc[table.road_id.eq(road_id) & table.issue_time.le(moment)]
+        if eligible.empty:
+            raise ValueError("No observation context at or before the monitoring cutoff")
+        issue_time = eligible.issue_time.max().isoformat()
+    if pd.Timestamp(issue_time) > moment:
+        raise ValueError("Forecast issue time cannot follow the monitoring cutoff")
+    return analyze("monitoring", road_id, horizon, issue_time, as_of=as_of, **context)
 
 
 def forecast_uploaded(observations_frame, road_id, horizon):
@@ -716,6 +732,28 @@ def monitoring(road_id, horizon, as_of):
         & predictions.available_time.le(moment)
         & predictions.available_time.gt(window_start)
     ]
+    # Validate CSV evidence against the loaded model, including legacy bundles
+    # without a generation identifier. A replaced CSV must not inherit its identity.
+    if not selected.empty:
+        table = feature_table(horizon)
+        rows = selected[["road_id", "target_time"]].assign(
+            target_time=pd.to_datetime(selected.target_time)
+        ).merge(table, on=["road_id", "target_time"], how="left", validate="one_to_one")
+        if rows.issue_time.isna().any():
+            raise AnalysisContextError("Monitoring evidence has no matching forecast context")
+        if bundle["model"] is None:
+            kind = "persistence" if bundle["champion"] == "persistence" else "seasonal"
+            expected_predictions = rows[f"{kind}_traffic_volume"].to_numpy()
+        else:
+            matrix = bundle["preprocessor"].transform(rows[bundle["features"]])
+            with threadpool_limits(limits=1):
+                expected_predictions = bundle["model"].predict(matrix)
+        if not (
+            np.allclose(expected_predictions, selected.forecast, rtol=1e-7, atol=1e-6)
+            and np.allclose(rows.target_traffic_volume, selected.observed,
+                            rtol=1e-7, atol=1e-6)
+        ):
+            raise AnalysisContextError("Monitoring evidence does not match the loaded model/data")
     result = {
         "road_id": road_id,
         "horizon_minutes": horizon,

@@ -68,7 +68,9 @@ def verify(
         expected_prefix = expected_sha.lower()
         assert actual and actual.startswith(expected_prefix), (actual, expected_sha)
         if require_frontend_sha or ui_sha:
-            assert ui_sha and ui_sha.startswith(expected_prefix), (ui_sha, expected_sha)
+            assert ui_sha and (actual.startswith(ui_sha) or ui_sha.startswith(actual)), (
+                ui_sha, actual
+            )
     assert headers["X-Request-ID"] and headers["Server-Timing"]
     checks.append("readiness")
 

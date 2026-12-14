@@ -46,7 +46,7 @@ def test_production_smoke_detects_mismatched_release_metadata(monkeypatch) -> No
                         "models": {str(h): {"ready": True} for h in (1, 3, 6, 12, 24)},
                         "database": {"connected": True, "schema_ready": True},
                         "configuration_issues": [],
-                        "build": {"service_version": "0.4.0", "commit_sha": "abc1234"},
+                        "build": {"service_version": "0.4.0", "commit_sha": "abc1234" + "0" * 33},
                     }
                 ),
                 headers={"X-Request-ID": "req-1", "Server-Timing": "total;dur=1"},
@@ -114,6 +114,10 @@ def test_production_smoke_detects_mismatched_release_metadata(monkeypatch) -> No
         require_frontend_sha=True,
     )
     assert checks == ["frontend", "readiness", "five horizons", "CORS", "Copilot status"]
+    production_smoke.verify(
+        "https://ui.example", "https://api.example",
+        expected_sha="abc1234" + "0" * 33, require_frontend_sha=True,
+    )
     with pytest.raises(AssertionError):
         production_smoke.verify(
             "https://ui.example",

@@ -16,7 +16,23 @@ See [ARCHITECTURE.md](ARCHITECTURE.md), [MODEL_CARD.md](MODEL_CARD.md), [MENTOR_
 
 ## Local Setup & Portable Execution
 
-Requirements: Python 3.11+ and Node.js 22+. In this workspace, `/Users/aryannegi/.venvs/flowcast/bin/python` is already prepared with runtime, dev, and Northline dependencies (`lightgbm`, `torch`, `xgboost`, `streamlit`). Avoid collisions if another process occupies port `8000` by setting an explicit port and verifying identity through `/health/ready`:
+Requirements: Python 3.11+ and Node.js 22+. From a fresh checkout, prepare the environment and public UCI artifacts:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m ml.download_data
+python scripts/install_model_bundle.py \
+  --url https://github.com/negiaryan19/flowcast/releases/download/models-v0.6.0/flowcast-models-v0.6.0.clean.tar.gz \
+  --sha256 70e3f4d560877c185091566ab020df849b5ee21dd2cb0fc30e2675c907031027 \
+  --destination .
+npm ci --prefix frontend
+```
+
+To retrain instead of installing the bundle, run `python -m ml.train` after downloading the UCI data. Northline additionally requires the private supplied CSVs and `requirements-northline.txt`; see its section below. Activate `.venv` in each terminal that runs Python.
+
+Choose a free API port and verify its identity before opening the UI:
 
 ```bash
 export FLOWCAST_API_PORT=8010
@@ -33,11 +49,11 @@ In another terminal:
 
 ```bash
 cd frontend
-VITE_API_URL="http://127.0.0.1:${FLOWCAST_API_PORT:-8010}" \
+VITE_API_URL="http://localhost:${FLOWCAST_API_PORT:-8010}" \
   npm run dev -- --host localhost --port 5173 --strictPort
 ```
 
-See [docs/MENTOR_DEMO_GUIDE.md](docs/MENTOR_DEMO_GUIDE.md) for the offline demo script (works without any Gemini key) and fresh-checkout `ml.download_data` / `ml.train` steps.
+See [docs/MENTOR_DEMO_GUIDE.md](docs/MENTOR_DEMO_GUIDE.md) for the offline demo script (works without any Gemini key).
 
 ## Verification
 
