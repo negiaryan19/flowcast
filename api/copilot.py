@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from http.client import IncompleteRead
 from typing import Any
 from urllib import error as url_error
 from urllib import request as url_request
@@ -573,6 +574,64 @@ def _execute_tool(name: str, args: dict[str, Any], store: Any, selected: dict) -
 _GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
+def _classify_gemini_http_error(exc: url_error.HTTPError) -> str:
+    """Map upstream Gemini errors to safe diagnostics without leaking provider text or secrets."""
+    reason_tokens: list[str] = []
+    lowered_msg = ""
+    try:
+        raw = exc.read(4096) if hasattr(exc, "read") else b""
+        if raw:
+            payload = json.loads(raw.decode("utf-8", errors="ignore"))
+            err = payload.get("error", {}) if isinstance(payload, dict) else {}
+            if not isinstance(err, dict):
+                err = {}
+            lowered_msg = str(err.get("message") or "").lower()
+            details = err.get("details")
+            reason_tokens = [
+                str(item.get("reason") or "").upper()
+                for item in (details if isinstance(details, list) else [])
+                if isinstance(item, dict)
+            ]
+    except (OSError, ValueError, TypeError, IncompleteRead):
+        pass
+
+    if exc.code == 400 and "API_KEY_INVALID" in reason_tokens:
+        return (
+            "AI provider rejected the configured credential (invalid key). Replace GEMINI_API_KEY."
+        )
+    if exc.code == 403:
+        if "API_KEY_HTTP_REFERRER_BLOCKED" in reason_tokens or "referer" in lowered_msg:
+            return (
+                "AI provider denied access due to API key HTTP-referrer restrictions. "
+                "Update key restrictions for server use and ensure the Gemini Generative "
+                "Language API is enabled."
+            )
+        if "SERVICE_DISABLED" in reason_tokens or "has not been used in project" in lowered_msg:
+            return (
+                "AI provider denied access because the Gemini Generative Language API is "
+                "disabled in the key's project (or verify key restrictions)."
+            )
+        if "free tier is not available" in lowered_msg or "billing" in lowered_msg:
+            return (
+                "AI provider denied access because this Google project lacks Gemini free-tier "
+                "quota or active billing. Link billing or replace GEMINI_API_KEY (Generative "
+                "Language API and restrictions required)."
+            )
+
+    messages = {
+        400: "AI provider rejected the request configuration. Verify GEMINI_MODEL.",
+        401: "AI provider rejected the configured credential. Replace GEMINI_API_KEY.",
+        403: (
+            "AI provider denied access. Verify that GEMINI_API_KEY is valid, the Gemini "
+            "Generative Language API is enabled, and the key restrictions permit server "
+            "requests without HTTP-referrer blocking."
+        ),
+        404: "Configured Gemini model is unavailable. Verify GEMINI_MODEL.",
+        429: "AI provider quota is temporarily exhausted. Retry after the quota resets.",
+    }
+    return messages.get(exc.code, f"AI provider returned HTTP {exc.code}.")
+
+
 def _call_gemini(payload: dict[str, Any], api_key: str, model: str) -> dict[str, Any]:
     if not _GEMINI_MODEL_RE.fullmatch(model):
         raise CopilotUnavailableError("Configured Gemini model is invalid. Verify GEMINI_MODEL.")
@@ -590,19 +649,7 @@ def _call_gemini(payload: dict[str, Any], api_key: str, model: str) -> dict[str,
         with url_request.urlopen(req, timeout=25) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except url_error.HTTPError as exc:
-        messages = {
-            400: "AI provider rejected the request configuration. Verify GEMINI_MODEL.",
-            401: "AI provider rejected the configured credential. Replace GEMINI_API_KEY.",
-            403: (
-                "AI provider denied access. Verify that GEMINI_API_KEY is valid, the Gemini "
-                "Generative Language API is enabled, and the key restrictions permit server "
-                "requests without HTTP-referrer blocking."
-            ),
-            404: "Configured Gemini model is unavailable. Verify GEMINI_MODEL.",
-            429: "AI provider quota is temporarily exhausted. Retry after the quota resets.",
-        }
-        detail = messages.get(exc.code, f"AI provider returned HTTP {exc.code}.")
-        raise CopilotUnavailableError(detail) from None
+        raise CopilotUnavailableError(_classify_gemini_http_error(exc)) from None
     except (url_error.URLError, TimeoutError, json.JSONDecodeError):
         raise CopilotUnavailableError("Unable to reach AI provider right now.") from None
 

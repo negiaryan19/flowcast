@@ -1,27 +1,23 @@
 # FlowCast research and build roadmap
 
-Updated 6 December 2026 for a one-month Intermo internship delivery. Working deadline: 23 December 2026, one calendar month from the 23 November start. The verified core and Northline extension are ready for mentor feedback; reserve the remaining period for mentor decisions, presentation and submission. This replaces the earlier February delivery plan.
+Updated 14 December 2026 (`codex/final-submission` off `origin/main` `21deb2f`). Note: `23 December 2026` below was an internal planning date rather than a confirmed submission deadline. The final UCI `0.6.0` CQR release, Northline model-context consistency repairs, Open-Meteo `UTC` clock fixes, and bounded Northline validation screening are complete locally; remaining release gates require mentor scope decisions on the unmet Northline thresholds and owner authorization to publish `models-v0.6.0` / merge and redeploy.
 
-Planning assumption: one developer working roughly 25–30 focused hours per week. The original committed core was an evaluated traffic-volume forecast, FastAPI service and interactive 3D historical dashboard. The supplied Northline assignment enabled a separate congestion, derived travel-time and accident-risk extension; its evidence and unmet targets require mentor agreement because they are not live or externally validated outputs.
-
-See [the mentor review report](MENTOR_REVIEW_REPORT.md) for a shareable project proposal and progress summary. Start with a historical demonstration; introduce live claims only after a live feed is connected and monitored.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [DEVELOPMENT_STATE.md](DEVELOPMENT_STATE.md), and [MENTOR_REVIEW_REPORT.md](MENTOR_REVIEW_REPORT.md) for current authoritative status.
 
 ## Current project status
 
-Readiness work was merged through PR #22 after backend, frontend and browser jobs passed. The public UCI demo is deployed on Vercel with a Render/PostgreSQL API; Northline source data and artifacts remain local. The unrelated `reports/` folder, raw datasets, local model binaries and secrets remain excluded, and no force-push was performed.
+Core infrastructure (`PR #22–#27`) merged to `main` (`21deb2f`) and deployed to Vercel and Render (`models-v0.5.0` residual bundle). Branch `codex/final-submission` resolves the final-submission review findings (`0.6.0` CQR bundle, `analysis_context` consistency, weather `UTC` windowing, release smoke verification, and honest unmet-threshold evidence). Unrelated `reports/` files, raw datasets, binaries, and `.env` remain excluded.
 
 | Milestone | Verified evidence | Status |
 | --- | --- | --- |
-| P0: trustworthy evaluation | Five verified 0.5.0 artifacts; issue/target alignment; strict target purging; separate validation/calibration/test | Complete |
-| P0: replay and explainability | Canonical model/time/horizon identity; exact-row SHAP; delayed-response regression tests | Complete |
-| P0: security & Docker parity | Pre-body `Origin` validation across all 10 mutating routes; clean-context `Dockerfile` + `${PORT:-8000}` + `render.yaml` | Complete |
-| P0: grounded Copilot | 15 grounded read-only tools (11 UCI + 4 separated Northline with fallback); `x-goog-api-key` header auth; bounded server arguments; context/ownership checks | Local logic verified; live Gemini unverified |
-| P1: prediction intervals & diagnostics | Independent calibration + subgroup coverage audit; target-timestamp hourly/weekday/segment error slicing | Complete |
-| P1: anomalies, alerts, Postgres & throttling | Training-only detector reference; observed vs forecast labels; Docker Postgres 17 migrations/isolation/probe; multi-worker throttling | Complete |
-| P1: weather scenarios | Fixed context/weather-only changes; measured range warnings; owner-scoped saved context | Complete |
-| P2: verification and mentor demo | 202 backend checks collected (`199` local non-PostgreSQL passes + `3` Postgres CI), all 12 Streamlit views, `69/69` cross-browser Playwright workflows (`Chrome`, `Firefox`, `WebKit`), `npm audit`, Ruff/Prettier/typecheck/build and Docker/cross-browser CI | Complete for mentor review |
-| Northline extension | 25 segments, four horizons, five outputs, `20/20` deep sequence wins over classical, 9.56%–10.52% volume MAPE, honest dataset limits on congestion/risk | Complete with Phase 3 optimization |
-| Live deploy | Render API operational on `main` (`3b48058`); Vercel production `dpl_Aqc9nJ8t3HKqowNoYJsukyk4mUVp` stale pre-PR-#24; Gemini key returns HTTP `403` | Public demo live; Vercel redeploy and Gemini key update required |
+| P0: trustworthy evaluation & CQR | Five verified `0.6.0` CQR artifacts (`RF` champion, `91.96% / 754.45` 90% CQR at `+1h`, separate `cqr_subgroup_coverage`, `lightgbm` challenger) | Complete (`0.6.0` staged) |
+| P0: replay, context & explainability | Canonical model/time/horizon identity; exact-row SHAP; Northline `analysis_context` + capability gates disabling classical analysis on sequence models | Complete |
+| P0: security, telemetry & Docker parity | Pre-body `Origin` validation; `FLOWCAST_ENV=production`; proxy-aware rate limiting; Open-Meteo `UTC` clock; clean-context `Dockerfile` + smoke parity checks | Complete |
+| P0: grounded Copilot | 15 grounded read-only tools (11 UCI + 4 separated Northline); `x-goog-api-key` header; sanitized HTTP error classification; local `.env` & hosted Render verified (`HTTP 200`) | Complete |
+| P1: anomalies, alerts, PG & scenarios | Training-fitted detector; Postgres 17 migrations/isolation/probe; atomic throttling; OOD scenario validation; legacy context preserved | Complete |
+| P2: verification & submission package | Full Stage 6 suite in [TESTING.md](docs/TESTING.md) and [MENTOR_REVIEW_REPORT.md](MENTOR_REVIEW_REPORT.md); presentation outline + timed demo guide | Complete |
+| Northline extension | `9.56%–10.52%` volume MAPE (`<= 12%`) & `20/20` deep sequence wins; congestion `0.759–0.769` (`< 0.80`) & risk `0.543–0.597` (`< 0.75`) open after validation study | Open unmet required targets |
+| Live deploy | Vercel (`https://flowcast-traffic-operations.vercel.app`) + Render (`21deb2f`, Postgres + Gemini Copilot live, `models-v0.5.0`); `models-v0.6.0` staged | Draft PR / owner release pending |
 
 Random Forest is the validation-selected champion for +1h, +3h, +6h, +12h and +24h. Held-out MAE is respectively **135.71, 172.52, 189.48, 205.66 and 204.59 vehicles/hour**. See [the current model card](MODEL_CARD.md) and [evaluation snapshot](docs/evaluation-2026-12-02.json) for sample counts, exact boundaries, baseline comparisons and interval coverage.
 
@@ -138,12 +134,9 @@ All five volume horizons, historical replay, simulated vehicles and the integrat
 
 ## Next implementation priorities
 
-1. Obtain mentor acceptance of the historical UCI volume scope and the separate Northline extension, including its unmet thresholds and unconfirmed provenance/timezone.
-2. If requested and credentials are approved, verify a live Gemini response against its returned backend evidence; no paid services are enabled by this task.
-3. Start Docker Desktop and complete the documented clean container build/smoke check before any deployment decision.
-4. Record a short demo and attach current screenshots, report and evaluation snapshot.
-5. Treat production database migration, account recovery, distributed rate limiting, load/security testing and deployment as a separately authorized phase.
-6. Request verified topology, timezone, provenance and independent travel-time/safety evidence if the mentor expects real-world Northline claims beyond the supplied assignment labels.
+1. Obtain mentor acceptance of the historical UCI volume scope and the separate Northline extension, including open unmet thresholds (`congestion_level` macro-F1 `< 0.80`, `accident_risk` ROC-AUC `< 0.75`), confirmed submission deadline, and unconfirmed provenance/timezone.
+2. Publish staged `flowcast-models-v0.6.0.clean.tar.gz` to GitHub Releases and align `Dockerfile` / `.github/workflows/ci.yml` / Render / Vercel after draft PR review and owner approval.
+3. Complete timed demo recording ([mentor demo guide](docs/MENTOR_DEMO_GUIDE.md)) and handover archive.
 
 ## Daily delivery rhythm
 
@@ -160,7 +153,7 @@ Branch policy and GitHub workflow:
 1. Keep `reports/axontra-2026-12-01/`, `.env`, caches, and binaries excluded from commits.
 2. Verify exact local time, complete diff, and full test/lint/build/Docker checks before committing.
 3. Organize FlowCast changes into coherent conventional commits attributed to `negiaryan19`.
-4. Push `fix/production-stabilization` for CI verification only after explicit owner authorization without force-pushing, merging to `main`, or deploying.
+4. Keep `codex/final-submission` PR checks verified before owner-approved merge to `main` or production deployment.
 
 The initial 20-item scaffold backlog has been superseded by the verified phase table above; it is no longer an outstanding development checklist.
 

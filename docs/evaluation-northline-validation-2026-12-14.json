@@ -1,0 +1,409 @@
+{
+  "scope": "validation-only candidate screening; no test evaluation or model promotion",
+  "seed": 42,
+  "source_sha256": "2bef28654118b2bb1b174d451a1c5d441231c75f9e45b08bd39d073b39553e6f",
+  "candidate_parameters": {
+    "balanced_extra_trees": {
+      "bootstrap": false,
+      "ccp_alpha": 0.0,
+      "class_weight": "balanced",
+      "criterion": "gini",
+      "max_depth": 18,
+      "max_features": 0.75,
+      "max_leaf_nodes": null,
+      "max_samples": null,
+      "min_impurity_decrease": 0.0,
+      "min_samples_leaf": 12,
+      "min_samples_split": 2,
+      "min_weight_fraction_leaf": 0.0,
+      "monotonic_cst": null,
+      "n_estimators": 160,
+      "n_jobs": 2,
+      "oob_score": false,
+      "random_state": 42,
+      "verbose": 0,
+      "warm_start": false
+    },
+    "regularized_balanced_boosting": {
+      "categorical_features": "from_dtype",
+      "class_weight": "balanced",
+      "early_stopping": false,
+      "interaction_cst": null,
+      "l2_regularization": 15,
+      "learning_rate": 0.05,
+      "loss": "log_loss",
+      "max_bins": 255,
+      "max_depth": null,
+      "max_features": 1.0,
+      "max_iter": 180,
+      "max_leaf_nodes": 15,
+      "min_samples_leaf": 60,
+      "monotonic_cst": null,
+      "n_iter_no_change": 10,
+      "random_state": 42,
+      "scoring": "loss",
+      "tol": 1e-07,
+      "validation_fraction": 0.1,
+      "verbose": 0,
+      "warm_start": false
+    }
+  },
+  "horizons": {
+    "30": {
+      "boundaries": {
+        "validation_start": "2025-04-16T17:00:00",
+        "calibration_start": "2025-05-01T19:30:00",
+        "test_start": "2025-05-16T22:00:00"
+      },
+      "targets": {
+        "congestion_level": {
+          "metric": "macro_f1",
+          "required": 0.8,
+          "partition_counts": {
+            "train": 108723,
+            "validation": 16535
+          },
+          "label_counts": {
+            "train": {
+              "0": 67062,
+              "1": 25772,
+              "2": 9832,
+              "3": 6057
+            },
+            "validation": {
+              "0": 10088,
+              "1": 4017,
+              "2": 1529,
+              "3": 901
+            }
+          },
+          "incumbent_artifact_sha256": "a08fa6005469d6b80527c81bf5139dc4f84d7c6ccf88a5216f614febbfd8853e",
+          "validation": {
+            "incumbent": {
+              "macro_f1": 0.7580458388250199
+            },
+            "balanced_extra_trees": {
+              "macro_f1": 0.7365237659095837,
+              "fit_seconds": 126.69
+            },
+            "regularized_balanced_boosting": {
+              "macro_f1": 0.73992904879997,
+              "fit_seconds": 89.26
+            }
+          },
+          "validation_winner": "incumbent",
+          "validation_threshold_met": false,
+          "promotion": "not_performed"
+        },
+        "accident_risk": {
+          "metric": "roc_auc",
+          "required": 0.75,
+          "partition_counts": {
+            "train": 109957,
+            "validation": 16734
+          },
+          "label_counts": {
+            "train": {
+              "0": 108910,
+              "1": 1047
+            },
+            "validation": {
+              "0": 16593,
+              "1": 141
+            }
+          },
+          "incumbent_artifact_sha256": "96be00d90b5eb7a993153ef0e22e13eeaab5694ac014531f0d19b0f71f1ec17d",
+          "validation": {
+            "incumbent": {
+              "roc_auc": 0.5726887309995286,
+              "pr_auc": 0.012113840000617273,
+              "positive_rate": 0.008425959125134457
+            },
+            "balanced_extra_trees": {
+              "roc_auc": 0.5525029139434599,
+              "pr_auc": 0.011512043396479666,
+              "positive_rate": 0.008425959125134457,
+              "fit_seconds": 185.06
+            },
+            "regularized_balanced_boosting": {
+              "roc_auc": 0.527507327066485,
+              "pr_auc": 0.01065249138250773,
+              "positive_rate": 0.008425959125134457,
+              "fit_seconds": 20.48
+            }
+          },
+          "validation_winner": "incumbent",
+          "validation_threshold_met": false,
+          "promotion": "not_performed"
+        }
+      }
+    },
+    "60": {
+      "boundaries": {
+        "validation_start": "2025-04-16T17:00:00",
+        "calibration_start": "2025-05-01T19:30:00",
+        "test_start": "2025-05-16T22:00:00"
+      },
+      "targets": {
+        "congestion_level": {
+          "metric": "macro_f1",
+          "required": 0.8,
+          "partition_counts": {
+            "train": 108726,
+            "validation": 16509
+          },
+          "label_counts": {
+            "train": {
+              "0": 67076,
+              "1": 25757,
+              "2": 9846,
+              "3": 6047
+            },
+            "validation": {
+              "0": 10085,
+              "1": 4024,
+              "2": 1515,
+              "3": 885
+            }
+          },
+          "incumbent_artifact_sha256": "9f65039a97c02ad7f97fe0ec1b172f60b9762b1d9c20a7e88e228f236430c854",
+          "validation": {
+            "incumbent": {
+              "macro_f1": 0.7512263494070834
+            },
+            "balanced_extra_trees": {
+              "macro_f1": 0.7329436446692708,
+              "fit_seconds": 171.15
+            },
+            "regularized_balanced_boosting": {
+              "macro_f1": 0.7436955377799743,
+              "fit_seconds": 99.68
+            }
+          },
+          "validation_winner": "incumbent",
+          "validation_threshold_met": false,
+          "promotion": "not_performed"
+        },
+        "accident_risk": {
+          "metric": "roc_auc",
+          "required": 0.75,
+          "partition_counts": {
+            "train": 109967,
+            "validation": 16712
+          },
+          "label_counts": {
+            "train": {
+              "0": 108930,
+              "1": 1037
+            },
+            "validation": {
+              "0": 16572,
+              "1": 140
+            }
+          },
+          "incumbent_artifact_sha256": "5594384c80d468d915e286d67fb421f6fcf50c2b985668890d55fc4a3094628c",
+          "validation": {
+            "incumbent": {
+              "roc_auc": 0.5836602617151132,
+              "pr_auc": 0.011729715067769845,
+              "positive_rate": 0.008377213977979895
+            },
+            "balanced_extra_trees": {
+              "roc_auc": 0.530625237060791,
+              "pr_auc": 0.01007446770194774,
+              "positive_rate": 0.008377213977979895,
+              "fit_seconds": 186.9
+            },
+            "regularized_balanced_boosting": {
+              "roc_auc": 0.5634473811247888,
+              "pr_auc": 0.01075286843260203,
+              "positive_rate": 0.008377213977979895,
+              "fit_seconds": 15.74
+            }
+          },
+          "validation_winner": "incumbent",
+          "validation_threshold_met": false,
+          "promotion": "not_performed"
+        }
+      }
+    },
+    "90": {
+      "boundaries": {
+        "validation_start": "2025-04-16T17:00:00",
+        "calibration_start": "2025-05-01T19:30:00",
+        "test_start": "2025-05-16T22:00:00"
+      },
+      "targets": {
+        "congestion_level": {
+          "metric": "macro_f1",
+          "required": 0.8,
+          "partition_counts": {
+            "train": 108729,
+            "validation": 16478
+          },
+          "label_counts": {
+            "train": {
+              "0": 67074,
+              "1": 25766,
+              "2": 9846,
+              "3": 6043
+            },
+            "validation": {
+              "0": 10072,
+              "1": 4028,
+              "2": 1495,
+              "3": 883
+            }
+          },
+          "incumbent_artifact_sha256": "88b8644837457e39408d89844a3370c40fe553e52f7fd6701e9fbc8a2b07abfa",
+          "validation": {
+            "incumbent": {
+              "macro_f1": 0.7515812796208315
+            },
+            "balanced_extra_trees": {
+              "macro_f1": 0.7324492210770451,
+              "fit_seconds": 109.63
+            },
+            "regularized_balanced_boosting": {
+              "macro_f1": 0.74067211212996,
+              "fit_seconds": 65.99
+            }
+          },
+          "validation_winner": "incumbent",
+          "validation_threshold_met": false,
+          "promotion": "not_performed"
+        },
+        "accident_risk": {
+          "metric": "roc_auc",
+          "required": 0.75,
+          "partition_counts": {
+            "train": 109971,
+            "validation": 16689
+          },
+          "label_counts": {
+            "train": {
+              "0": 108925,
+              "1": 1046
+            },
+            "validation": {
+              "0": 16548,
+              "1": 141
+            }
+          },
+          "incumbent_artifact_sha256": "f6a0002be0dba15c6c5619ac24ea1c9b5abc27611135f5fae9e57bd86d14640f",
+          "validation": {
+            "incumbent": {
+              "roc_auc": 0.5645493788111781,
+              "pr_auc": 0.01163681254374017,
+              "positive_rate": 0.008448678770447601
+            },
+            "balanced_extra_trees": {
+              "roc_auc": 0.5407848562616896,
+              "pr_auc": 0.014219761534394167,
+              "positive_rate": 0.008448678770447601,
+              "fit_seconds": 82.53
+            },
+            "regularized_balanced_boosting": {
+              "roc_auc": 0.5464961590353101,
+              "pr_auc": 0.01166755171476351,
+              "positive_rate": 0.008448678770447601,
+              "fit_seconds": 12.66
+            }
+          },
+          "validation_winner": "incumbent",
+          "validation_threshold_met": false,
+          "promotion": "not_performed"
+        }
+      }
+    },
+    "120": {
+      "boundaries": {
+        "validation_start": "2025-04-16T17:00:00",
+        "calibration_start": "2025-05-01T19:30:00",
+        "test_start": "2025-05-16T22:00:00"
+      },
+      "targets": {
+        "congestion_level": {
+          "metric": "macro_f1",
+          "required": 0.8,
+          "partition_counts": {
+            "train": 108722,
+            "validation": 16455
+          },
+          "label_counts": {
+            "train": {
+              "0": 67064,
+              "1": 25787,
+              "2": 9829,
+              "3": 6042
+            },
+            "validation": {
+              "0": 10082,
+              "1": 4009,
+              "2": 1480,
+              "3": 884
+            }
+          },
+          "incumbent_artifact_sha256": "58588911a73ac681e199e57e58d62327cb247d7af94d6a6ce2b5fa2a187e4e57",
+          "validation": {
+            "incumbent": {
+              "macro_f1": 0.7527982914723339
+            },
+            "balanced_extra_trees": {
+              "macro_f1": 0.7312382107620405,
+              "fit_seconds": 69.29
+            },
+            "regularized_balanced_boosting": {
+              "macro_f1": 0.7440577909859537,
+              "fit_seconds": 57.16
+            }
+          },
+          "validation_winner": "incumbent",
+          "validation_threshold_met": false,
+          "promotion": "not_performed"
+        },
+        "accident_risk": {
+          "metric": "roc_auc",
+          "required": 0.75,
+          "partition_counts": {
+            "train": 109953,
+            "validation": 16658
+          },
+          "label_counts": {
+            "train": {
+              "0": 108905,
+              "1": 1048
+            },
+            "validation": {
+              "0": 16517,
+              "1": 141
+            }
+          },
+          "incumbent_artifact_sha256": "e1ed7cc954876604046877abbf40cf57caf108f698fa17dd1e21abd8aebc5ffd",
+          "validation": {
+            "incumbent": {
+              "roc_auc": 0.5792128204896996,
+              "pr_auc": 0.01300611676761123,
+              "positive_rate": 0.008464401488774163
+            },
+            "balanced_extra_trees": {
+              "roc_auc": 0.5462650344776947,
+              "pr_auc": 0.013085598784748803,
+              "positive_rate": 0.008464401488774163,
+              "fit_seconds": 82.47
+            },
+            "regularized_balanced_boosting": {
+              "roc_auc": 0.5160717713149185,
+              "pr_auc": 0.011696306384096203,
+              "positive_rate": 0.008464401488774163,
+              "fit_seconds": 9.96
+            }
+          },
+          "validation_winner": "incumbent",
+          "validation_threshold_met": false,
+          "promotion": "not_performed"
+        }
+      }
+    }
+  }
+}

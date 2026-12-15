@@ -30,6 +30,12 @@ def test_dependency_and_version_manifests_are_synchronized() -> None:
     flowcast_pkg = next(item for item in uv_lock["package"] if item["name"] == "flowcast")
     assert flowcast_pkg["version"] == app_version
 
+    from api.runtime import SERVICE_VERSION
+
+    assert SERVICE_VERSION == app_version
+    runtime_ts = Path("frontend/src/runtime.ts").read_text(encoding="utf-8")
+    assert f'APP_VERSION = "{app_version}"' in runtime_ts
+
     req_lines = [
         line.strip()
         for line in Path("requirements.txt").read_text(encoding="utf-8").splitlines()
@@ -76,6 +82,12 @@ def test_ci_and_dockerfile_match_model_bundle_and_smoke_checks() -> None:
     assert "/health/ready" in container_steps
     assert "docker build -t flowcast-frontend:ci" in container_steps
     assert "/northline" in container_steps
+    assert "--expected-model-version-prefix 0.6.0" in container_steps
+    assert "--expected-interval-method cqr" in container_steps
+    assert "--require-frontend-sha" in container_steps
+    app_version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+    assert f"--expected-app-version {app_version}" in container_steps
+    assert "/models-v0.6.0/flowcast-models-v0.6.0.clean.tar.gz" in url_match.group(1)
 
     dockerignore_lines = [
         line.strip()

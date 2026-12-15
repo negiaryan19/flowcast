@@ -20,6 +20,8 @@ class Horizon(IntEnum):
 def run(function, *args, **kwargs):
     try:
         return function(*args, **kwargs)
+    except service.AnalysisContextError as error:
+        raise HTTPException(409, str(error)) from error
     except FileNotFoundError as error:
         raise HTTPException(503, "Northline data/models are not prepared locally yet") from error
     except ValueError as error:
@@ -91,8 +93,14 @@ def export_csv(
 
 
 @router.get("/explanation")
-def explanation(road_id: str, issue_time: str, horizon: Horizon = Horizon.half_hour):
-    return run(service.explanation, road_id, horizon, issue_time)
+def explanation(
+    road_id: str, issue_time: str, horizon: Horizon = Horizon.half_hour,
+    model_family: Literal["classical", "sequence"] = "classical",
+    model_version: str | None = None, model: str | None = None, target_time: str | None = None,
+):
+    return run(service.analyze, "explanation", road_id, horizon, issue_time,
+               model_family=model_family, model_version=model_version,
+               model=model, target_time=target_time)
 
 
 @router.get("/anomalies")
@@ -101,8 +109,15 @@ def anomalies(road_id: str | None = None, limit: int = Query(default=20, ge=1, l
 
 
 @router.get("/monitoring")
-def monitoring(road_id: str, as_of: str, horizon: Horizon = Horizon.half_hour):
-    return run(service.monitoring, road_id, horizon, as_of)
+def monitoring(
+    road_id: str, as_of: str, horizon: Horizon = Horizon.half_hour,
+    issue_time: str | None = None,
+    model_family: Literal["classical", "sequence"] = "classical",
+    model_version: str | None = None, model: str | None = None, target_time: str | None = None,
+):
+    return run(service.analyze_monitoring, road_id, horizon, as_of, issue_time=issue_time,
+               model_family=model_family, model_version=model_version,
+               model=model, target_time=target_time)
 
 
 @router.get("/scenario")
@@ -114,6 +129,8 @@ def scenario(
     rainfall: float = Query(ge=0, le=300),
     visibility: float = Query(ge=0, le=100000),
     weather_condition: Literal["clear", "cloudy", "rain", "fog"] | None = None,
+    model_family: Literal["classical", "sequence"] = "classical",
+    model_version: str | None = None, model: str | None = None, target_time: str | None = None,
 ):
     payload: dict[str, float | str] = {
         "temperature": temperature,
@@ -122,4 +139,6 @@ def scenario(
     }
     if weather_condition is not None:
         payload["weather_condition"] = weather_condition
-    return run(service.forecast, road_id, horizon, issue_time, payload)
+    return run(service.analyze, "scenario", road_id, horizon, issue_time,
+               model_family=model_family, model_version=model_version,
+               model=model, target_time=target_time, weather=payload)

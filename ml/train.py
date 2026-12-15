@@ -37,6 +37,7 @@ from ml.validation import verify_chronological_split
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPORTED_HORIZONS = (1, 3, 6, 12, 24)
+UCI_MODEL_VERSION_PREFIX = "0.6.0"
 
 
 def artifact_path(horizon: int) -> Path:
@@ -118,7 +119,7 @@ def train(horizon: int = 1) -> dict:
 
     artifact = {
         "schema_version": 2,
-        "model_version": f"0.5.0-h{horizon}",
+        "model_version": f"{UCI_MODEL_VERSION_PREFIX}-h{horizon}",
         "trained_at": datetime.now(UTC).isoformat(),
         "champion": champion,
         "model": champion_model,
@@ -190,6 +191,13 @@ def train(horizon: int = 1) -> dict:
         cal_quantiles,
         split.test["target"],
         test_quantiles,
+    )
+    artifact["interval_subgroup_coverage"] = interval_subgroup_coverage(
+        split.test, test_predictions, artifact["prediction_intervals"]
+    )
+    artifact["interval_subgroup_coverage_method"] = "residual_conformal"
+    artifact["cqr_subgroup_coverage"] = interval_subgroup_coverage(
+        split.test, test_predictions, artifact["cqr_intervals"], quantiles=test_quantiles
     )
     artifact["data_quality"] = data_quality_summary(raw, hourly, prepared)
     artifact["traffic_patterns"] = hourly_weekday_pattern(hourly)
@@ -302,9 +310,9 @@ def train(horizon: int = 1) -> dict:
             "validation": optional_validation,
             "test": optional_test,
         },
-        "interval_subgroup_coverage": interval_subgroup_coverage(
-            split.test, test_predictions, artifact["prediction_intervals"]
-        ),
+        "interval_subgroup_coverage": artifact["interval_subgroup_coverage"],
+        "interval_subgroup_coverage_method": artifact["interval_subgroup_coverage_method"],
+        "cqr_subgroup_coverage": artifact["cqr_subgroup_coverage"],
         "global_feature_importance": artifact["global_feature_importance"],
         "data_quality": artifact["data_quality"],
         "traffic_patterns": artifact["traffic_patterns"],

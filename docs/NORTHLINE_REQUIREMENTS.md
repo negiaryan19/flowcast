@@ -3,7 +3,7 @@
 Sources: supplied `FlowCast_PRD.docx` v1.0 and `FlowCast_Data_Dictionary.docx` v1.0.
 Original datasets (`traffic_sensor_log.csv`, `weather_observations.csv`, `calendar_events.csv`)
 remain unmodified and excluded from Git along with generated local binaries/CSVs.
-Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact.
+Existing hourly UCI I-94 workflows (`0.6.0-h{1,3,6,12,24}` CQR release; `0.5.0-h*` live prior bundle) are preserved intact.
 
 ## Functional requirements (FR-01 – FR-18)
 
@@ -33,20 +33,21 @@ Existing hourly UCI I-94 workflows (`0.5.0-h{1,3,6,12,24}`) are preserved intact
 | Dimension | PRD Target | Measured Result | Met? |
 | --- | --- | --- | --- |
 | Volume forecast accuracy | MAPE `<= 12%` | **`9.56%`, `10.19%`, `10.01%`, `10.52%`** for +30/+60/+90/+120m | **Yes** |
-| Congestion classification | Macro-F1 `>= 0.80` | `0.759–0.769` (`0.772` raw at +30m via `ordinal_gradient_boosting`; `Heavy`/`Severe` overlap) | No (Gap) |
-| Accident-risk ranking | ROC-AUC `>= 0.75` | `0.543–0.597` (`0.85%–0.91%` positive base rate; `balanced_bagging` PR-AUC `0.0230` at +30m) | No (Gap) |
-| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | **All 20/20 sequence models win across +30/+60/+90/+120m** (`56.83–59.05` vs `59.94–63.77`) | **Yes** |
+| Congestion classification | Macro-F1 `>= 0.80` | **Unmet (Open Required Gate):** `0.759–0.769` test (`0.750–0.758` val) via `ordinal_gradient_boosting`; bounded balanced challengers scored `0.731–0.744` val; narrow `0.20` V/C Heavy bin overlaps Moderate/Severe | **No (Unmet Gap)** |
+| Accident-risk ranking | ROC-AUC `>= 0.75` | **Unmet (Open Required Gate):** `0.543–0.597` test (`0.565–0.584` val), PR-AUC `0.015–0.023` (`~0.84%–1.08%` positive rate); balanced challengers scored `0.516–0.563` val | **No (Unmet Gap)** |
+| DL vs classical benchmark | Sequence RMSE `<` classical RMSE | **All 20/20 sequence models win across +30/+60/+90/+120m** (`56.83–59.05` vs `59.94–63.77`); sequence SHAP/scenarios/monitoring stay explicitly disabled to prevent model misattribution | **Yes** |
 | Corridor inference speed | `<= 30 s` for all 25 segments | **`0.35–1.41 s`** per segment/horizon; `2.343 s` full-corridor batch | **Yes** |
 | Memory footprint | `>= 150k` rows on 16 GB RAM | **181,200 rows**, peak process RSS **`658.4 MB`** | **Yes** |
 | Reproducibility | Seeded & deterministic rerun | `seed=42`, `torch.use_deterministic_algorithms(True)`, full checksums in `manifest.json` | **Yes** |
 | Reliability | `0` silent input drops | Every dropped/masked/duplicate row logged with source file & row in `rejected.csv` | **Yes** |
-| Dashboard views | All 9 PRD views + supporting modules | 12 Streamlit views verified error-free via `AppTest`; 69/69 cross-browser Playwright workflows passed across Chrome, Firefox, and WebKit including 4 Northline workflows | **Yes** |
+| Dashboard views | All 9 PRD views + supporting modules | 12 Streamlit views verified error-free via `AppTest`; **81/81** cross-browser Playwright workflows passed across Chrome, Firefox, and WebKit (**27** specs including 4 real-Northline and submission CQR/context workflows) | **Yes** |
 
 ## Honest Scope Notes & Remaining Gaps
 
-- **Unmet quantitative ML thresholds**: Congestion macro-F1 (`0.759–0.769`) and rare-event accident-risk ROC-AUC (`0.543–0.597`) remain below PRD thresholds (`0.80` and `0.75`) on the strict leakage-safe split. An empirical same-timestamp oracle XGBoost check established an upper ROC-AUC bound around `0.60` validation / `0.64` test due to ~0.85%–0.91% rare-event stochastic noise. All five deep sequence models now outperform classical baselines across every horizon (`20/20`).
-- **Data limitations**: `travel_time` is supplied derived data (not independent GPS ground truth); segment topology/lengths for corridor-sum ETA are not supplied; source-local timestamps lack an explicit timezone label (`Northline · assignment dataset`).
-- **Environment note**: On macOS ARM64, importing `torch` before `xgboost` caused a native `libomp` segfault when unpickling XGBoost artifacts; `ml/northline/sequence.py` and `tests/test_northline.py` now preload `xgboost` before `torch` when both are installed.
+- **Unmet required quantitative ML thresholds**: Congestion macro-F1 (`0.759–0.769` test / `0.750–0.758` validation) and accident-risk ROC-AUC (`0.543–0.597` test / `0.565–0.584` validation; `0.015–0.023` test PR-AUC under `~0.84%–1.08%` rare-event prevalence) remain below mandatory PRD thresholds (`0.80` and `0.75`) under strict leakage-safe holdouts. A bounded validation-only follow-up (`scripts/evaluate_northline_candidates.py` in `artifacts/submission/northline-validation-study.json`) tested `balanced_extra_trees` and `regularized_balanced_boosting` across all four horizons without touching test labels; neither beat the validation incumbents (`0.731–0.744` congestion macro-F1; `0.516–0.563` risk ROC-AUC). Note that an earlier exploratory same-timestamp XGBoost experiment observed `~0.60` validation / `~0.64` test ROC-AUC; that exploratory run shows weak linear/univariate signal (`train |r| <= 0.0368`), not a proven theoretical upper bound. Because the existing historical test partition has been inspected repeatedly across development cycles, genuine threshold validation requires mentor scope sign-off or additional labeled temporal holdout data with richer incident covariates.
+- **Model-analysis consistency**: Sequence volume models (`northline-1-h*-seq`) explicitly report `analysis_capabilities = {"explanation": false, "scenario": false, "monitoring": false}` so classical TreeSHAP or scenarios are never silently presented as sequence attributions.
+- **Data limitations**: `travel_time` is supplied derived data (not independent GPS ground truth); segment topology/lengths for corridor-sum ETA are not supplied (`ml/northline/graph.py` remains a coordinate-proximity prototype); source-local timestamps lack an explicit timezone label (`Northline · assignment dataset`).
+- **Environment note**: On macOS ARM64, importing `torch` before `xgboost` caused a native `libomp` segfault when unpickling XGBoost artifacts; `ml/northline/sequence.py`, `ml/northline/service.py`, and `tests/test_northline.py` now preload `xgboost` before `torch` when both are installed.
 
 ## Reproduction
 

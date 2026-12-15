@@ -34,6 +34,7 @@ import type {
   User,
 } from "./types";
 import { APP_VERSION, BUILD_LABEL } from "./runtime";
+import { activeCalibration } from "./lib/intervals";
 const TrafficMap = lazy(() =>
   import("./components/TrafficMap").then((m) => ({ default: m.TrafficMap })),
 );
@@ -982,19 +983,23 @@ function Workspace({
                               {num(activeInterval.lower)}–
                               {num(activeInterval.upper)} veh/h
                             </strong>
-                            {data.model.prediction_intervals?.[
+                            {activeCalibration(data.model).levels[
                               intervalLevel
                             ] && (
                               <small className="interval-meta">
-                                Empirical test coverage:{" "}
-                                {data.model.prediction_intervals[
+                                {activeCalibration(data.model).method === "cqr"
+                                  ? "CQR"
+                                  : "Residual conformal"}{" "}
+                                · Empirical test coverage:{" "}
+                                {activeCalibration(data.model).levels[
                                   intervalLevel
-                                ].test_coverage.toFixed(1)}
+                                ].test_coverage.toFixed(2)}
                                 % · mean width{" "}
                                 {number(
-                                  data.model.prediction_intervals[intervalLevel]
-                                    .mean_width,
-                                  0,
+                                  activeCalibration(data.model).levels[
+                                    intervalLevel
+                                  ].mean_width,
+                                  2,
                                 )}{" "}
                                 veh/h
                               </small>

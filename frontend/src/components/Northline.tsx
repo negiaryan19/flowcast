@@ -5,7 +5,22 @@ type Summary = {
   segments: { road_id: string; road_name: string }[];
   quality: { missing_windows: number; duplicates_removed: number };
 };
+type AnalysisContext = {
+  road_id: string;
+  issue_time: string;
+  target_time: string;
+  horizon_minutes: number;
+  target: string;
+  model_family: "classical" | "sequence";
+  model: string;
+  model_version: string;
+};
 type Forecast = {
+  analysis_context?: AnalysisContext;
+  analysis_capabilities?: Record<
+    "explanation" | "scenario" | "monitoring",
+    boolean
+  >;
   identity: {
     road_id: string;
     issue_time: string;
@@ -20,6 +35,7 @@ type Forecast = {
       units: string;
       model: string;
       model_version: string;
+      model_family?: "classical" | "sequence";
       prediction_intervals: Record<string, number[]>;
       class_probabilities?: number[] | null;
     }
@@ -421,7 +437,7 @@ export function Northline() {
               estimated probability; recorded accidents are binary outcomes.
             </p>
             <NorthlineDetails
-              key={`${forecast.identity.road_id}-${forecast.identity.horizon_minutes}-${forecast.identity.issue_time}`}
+              key={`${forecast.identity.road_id}-${forecast.identity.horizon_minutes}-${forecast.identity.issue_time}-${forecast.targets.traffic_volume.model}-${forecast.targets.traffic_volume.model_version}`}
               forecast={forecast}
             />
           </>
@@ -994,6 +1010,7 @@ function NorthlineModelView({
 }
 
 type Analysis = {
+  analysis_context?: AnalysisContext;
   available?: boolean;
   reason?: string;
   prediction?: number;
@@ -1017,6 +1034,21 @@ type Analysis = {
   bias?: number;
 };
 function NorthlineDetails({ forecast }: { forecast: Forecast }) {
+  const volume = forecast.targets.traffic_volume;
+  const context: AnalysisContext = forecast.analysis_context ?? {
+    ...forecast.identity,
+    target: "traffic_volume",
+    model_family:
+      volume.model_family ??
+      (volume.model_version.endsWith("-seq") ? "sequence" : "classical"),
+    model: volume.model,
+    model_version: volume.model_version,
+  };
+  const capabilities = forecast.analysis_capabilities ?? {
+    explanation: context.model_family === "classical",
+    scenario: context.model_family === "classical",
+    monitoring: context.model_family === "classical",
+  };
   const controller = useRef<AbortController | null>(null);
   const [result, setResult] = useState<Analysis | null>(null);
   const [error, setError] = useState("");
@@ -1028,6 +1060,7 @@ function NorthlineDetails({ forecast }: { forecast: Forecast }) {
   });
   useEffect(() => () => controller.current?.abort(), []);
   async function run(kind: "explanation" | "scenario" | "monitoring") {
+    if (!capabilities[kind]) return;
     controller.current?.abort();
     const active = new AbortController();
     controller.current = active;
@@ -1039,6 +1072,10 @@ function NorthlineDetails({ forecast }: { forecast: Forecast }) {
       horizon: String(forecast.identity.horizon_minutes),
       issue_time: forecast.identity.issue_time,
       as_of: forecast.identity.issue_time,
+      target_time: context.target_time,
+      model_family: context.model_family,
+      model_version: context.model_version,
+      model: context.model,
     });
     if (kind === "scenario")
       Object.entries(weather).forEach(([key, value]) =>
@@ -1049,7 +1086,20 @@ function NorthlineDetails({ forecast }: { forecast: Forecast }) {
         `/api/v1/northline/${kind}?${query}`,
         { signal: active.signal },
       );
-      if (!active.signal.aborted) setResult(response);
+      if (!active.signal.aborted) {
+        const returned = response.analysis_context;
+        if (
+          !returned ||
+          Object.entries(context).some(
+            ([key, value]) => returned[key as keyof AnalysisContext] !== value,
+          )
+        ) {
+          throw new Error(
+            "Analysis does not match the selected Northline model. Refresh the forecast.",
+          );
+        }
+        setResult(response);
+      }
     } catch (e) {
       if (!active.signal.aborted) setError((e as Error).message);
     } finally {
@@ -1058,11 +1108,28 @@ function NorthlineDetails({ forecast }: { forecast: Forecast }) {
   }
   return (
     <div>
+      <p>
+        Analysis model: {context.model.replaceAll("_", " ")} ·{" "}
+        {context.model_version}
+      </p>
+      {context.model_family === "sequence" && (
+        <p role="status">
+          SHAP, weather scenarios and stored error monitoring are unavailable
+          for this sequence model. Select Classical champions to analyze that
+          model.
+        </p>
+      )}
       <div className="toolbar">
-        <button disabled={busy} onClick={() => void run("explanation")}>
+        <button
+          disabled={busy || !capabilities.explanation}
+          onClick={() => void run("explanation")}
+        >
           Explain Northline forecast (SHAP)
         </button>
-        <button disabled={busy} onClick={() => void run("monitoring")}>
+        <button
+          disabled={busy || !capabilities.monitoring}
+          onClick={() => void run("monitoring")}
+        >
           Check observed model errors
         </button>
       </div>
@@ -1100,7 +1167,7 @@ function NorthlineDetails({ forecast }: { forecast: Forecast }) {
               />
             </label>
           ))}
-          <button disabled={busy} type="submit">
+          <button disabled={busy || !capabilities.scenario} type="submit">
             Estimate changed weather
           </button>
         </form>
@@ -1148,39 +1215,60 @@ function NorthlineDetails({ forecast }: { forecast: Forecast }) {
             </>
           )}
           {result.targets && (
-            <table>
-              <thead>
-                <tr>
-                  <th>Target</th>
-                  <th>Baseline</th>
-                  <th>Simulated</th>
-                  <th>Difference</th>
-                </tr>
-              </thead>
-              <tbody>
-                {Object.entries(result.targets)
-                  .filter(([, target]) => target.scenario)
-                  .map(([name, target]) => (
-                    <tr key={name}>
-                      <th>
-                        {name.replaceAll("_", " ")} ({target.units})
-                      </th>
-                      <td>
-                        {typeof target.forecast === "number"
-                          ? target.forecast.toFixed(2)
-                          : String(target.forecast)}
-                      </td>
-                      <td>{target.scenario!.simulated.toFixed(2)}</td>
-                      <td>{target.scenario!.difference.toFixed(2)}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+            <>
+              <p>
+                Scenario baselines for{" "}
+                {(result.analysis_context?.model ?? context.model).replaceAll(
+                  "_",
+                  " ",
+                )}{" "}
+                ·{" "}
+                {result.analysis_context?.model_version ??
+                  context.model_version}
+                .
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Target</th>
+                    <th>Baseline</th>
+                    <th>Simulated</th>
+                    <th>Difference</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(result.targets)
+                    .filter(([, target]) => target.scenario)
+                    .map(([name, target]) => (
+                      <tr key={name}>
+                        <th>
+                          {name.replaceAll("_", " ")} ({target.units})
+                        </th>
+                        <td>
+                          {typeof target.forecast === "number"
+                            ? target.forecast.toFixed(2)
+                            : String(target.forecast)}
+                        </td>
+                        <td>{target.scenario!.simulated.toFixed(2)}</td>
+                        <td>{target.scenario!.difference.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </>
           )}
           {result.status && (
             <>
               <p>
-                Observation availability window: {result.window_start} –{" "}
+                Model:{" "}
+                {(result.analysis_context?.model ?? context.model).replaceAll(
+                  "_",
+                  " ",
+                )}{" "}
+                ·{" "}
+                {result.analysis_context?.model_version ??
+                  context.model_version}
+                . Observation availability window: {result.window_start} –{" "}
                 {result.as_of}. {result.sample_count} matched observations.
               </p>
               {result.status === "insufficient_data" ? (

@@ -187,7 +187,9 @@ test("Northline shows local-reproduction guidance cleanly when summary returns 5
   await page.setViewportSize({ width: 1440, height: 900 });
   allowSummary = true;
   await panel.getByRole("button", { name: "Retry availability" }).click();
-  await expect(panel.getByText("xgboost · northline-1-h30")).toBeVisible();
+  await expect(
+    panel.getByRole("cell", { name: "xgboost · northline-1-h30", exact: true }),
+  ).toBeVisible();
   await panel
     .getByText("Recent recorded observations (latest 48 windows)", {
       exact: true,

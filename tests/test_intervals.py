@@ -2,8 +2,40 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from ml.intervals import calibrate_intervals, forecast_intervals, interval_subgroup_coverage
+from ml.intervals import (
+    active_interval_calibration,
+    calibrate_intervals,
+    forecast_intervals,
+    interval_subgroup_coverage,
+)
+
+
+def test_interval_metadata_uses_served_method_and_rejects_partial_artifacts():
+    residual = {"90": {"test_coverage": 94.69, "mean_width": 770.23}}
+    cqr = {"90": {"test_coverage": 91.96, "mean_width": 754.45}}
+    artifact = {"prediction_intervals": residual}
+    assert active_interval_calibration(artifact) == {
+        "method": "residual_conformal", "levels": residual,
+    }
+    artifact.update(quantile_models={"0.5": object()}, cqr_intervals=cqr)
+    assert active_interval_calibration(artifact) == {"method": "cqr", "levels": cqr}
+    artifact.pop("quantile_models")
+    with pytest.raises(ValueError, match="Incomplete CQR"):
+        active_interval_calibration(artifact)
+
+
+def test_cqr_subgroup_audit_uses_quantile_bounds_instead_of_point_residuals():
+    frame = pd.DataFrame({"target": [1200., 5000.],
+                          "target_time": pd.to_datetime(["2026-01-05T02:00", "2026-01-05T08:00"])})
+    calibration = {"90": {"lower_quantile": .05, "upper_quantile": .95,
+                           "quantile_adjustment": 10}}
+    quantiles = {"0.05": np.array([1100., 4500.]), "0.95": np.array([1300., 4800.])}
+    result = interval_subgroup_coverage(frame, np.array([0., 5000.]), calibration,
+                                        quantiles=quantiles)
+    assert result["90"]["night"]["coverage"] == 100
+    assert result["90"]["peak_weekday"]["coverage"] == 0
 
 
 def test_conformal_intervals_are_ordered_non_negative_and_measured() -> None:

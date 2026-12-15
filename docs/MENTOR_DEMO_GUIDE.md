@@ -1,40 +1,54 @@
-# FlowCast mentor demonstration
+# FlowCast Mentor Demonstration & Timed Script
 
-Verified 7 December 2026 IST. Allow seven minutes. Read [the mentor report](../MENTOR_REVIEW_REPORT.md) for metrics and limitations.
+Updated 14 December 2026. Target duration: **6–7 minutes**. Core historical demonstration works **without any Gemini API key**. Read [MODEL_CARD.md](../MODEL_CARD.md) and [MENTOR_REVIEW_REPORT.md](../MENTOR_REVIEW_REPORT.md) for measured metrics and scope limits.
 
-## Start safely
+## 1. Safe Local Startup (Configurable Port + Identity Check)
 
-From the repository root, use the already installed environment. This local-only command disables `.env`, uses a separate SQLite demo database, and disables external Copilot calls:
+Complete the [fresh-checkout setup](../README.md#local-setup--portable-execution) first and activate its virtual environment.
+
+Never assume localhost port `8000` belongs to FlowCast if another process is running on the machine. Export an explicit port (e.g., `8010`), isolate `.env`/SQLite, and verify `/health/ready` before opening the UI:
 
 ```bash
+export FLOWCAST_API_PORT=8010
 FLOWCAST_DISABLE_DOTENV=true DATABASE_URL= GEMINI_API_KEY= \
 FLOWCAST_AUTH_DB=/tmp/flowcast-mentor-demo.sqlite3 FLOWCAST_LOG_SCENARIOS=true \
 FLOWCAST_COOKIE_SECURE=false FLOWCAST_COOKIE_SAMESITE=strict \
 FLOWCAST_ALLOW_ORIGINS=http://localhost:5173 \
-/Users/aryannegi/.venvs/flowcast/bin/python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn api.main:app \
+  --host 127.0.0.1 --port "${FLOWCAST_API_PORT}"
 ```
 
-In another terminal:
+Verify the API responds cleanly and identifies FlowCast:
 
 ```bash
-cd /Users/aryannegi/Desktop/flowcast/frontend
-VITE_API_URL=http://localhost:8000 npm run dev -- --host localhost --port 5173 --strictPort
+curl -sf "http://127.0.0.1:${FLOWCAST_API_PORT}/health/ready" | python3 -m json.tool
 ```
 
-Open http://localhost:5173 and choose **Explore demo workspace**; API documentation is at http://localhost:8000/docs. Use the same hostname consistently for cookies. If those ports already serve an older demo, stop that specific terminal process before starting the new version. Other machines can replace the absolute Python path with their activated environment's `python`. No dependency reinstall or retraining is needed for this prepared workspace.
+Confirm `"status": "ready"`, `"build.service_version": "0.4.0"`, and `"models"` `1, 3, 6, 12, 24` (`0.6.0-h{1..24}`). (Optional: pass `FLOWCAST_DISABLE_DOTENV=false` without clearing `GEMINI_API_KEY` if you want local `.env` Copilot enabled.)
 
-## Five-minute walkthrough
+Start the React frontend in a second terminal:
 
-1. **Frame the project (30 seconds).** “FlowCast forecasts hourly traffic volume for the recorded I-94 westbound ATR 301 corridor. The dataset ends in 2018. The map is geographical; animated vehicles are simulated, and road colors do not measure congestion.”
-2. **Show a forecast (60 seconds).** On Overview change horizon to +3h or +24h. Move the historical replay slider to an earlier row. Show issue time, target time, model version, forecast, observed volume and retrospective absolute error. Switch 80/90/95% prediction intervals; distinguish interval level from empirical test coverage.
-3. **Explain and evaluate (60 seconds).** Open SHAP for that row. Expected output plus contributions explains the selected model prediction. Switch to Sensitivity and explain its different meaning. In Model lab show that validation chose Random Forest, while test measures final error. +1h MAE is 135.71 and RMSE 208.65 vehicles/hour; weekly seasonal test MAE is 297.79.
-4. **Run a scenario (60 seconds).** Change rainfall and run the weather scenario. Read baseline, simulated volume and estimated difference in vehicles/hour. These are changed-input model estimates, not causal weather effects. Sign in/create a local account to save, rename and export scenarios; their original forecast identity is retained.
-5. **Show safeguards (60 seconds).** Show observed anomaly timestamps and forecast advisory alerts. In System health point to the as-of monitoring window, counts and pending labels. Its errors exclude observations later than the selected issue time. Whole-test drift is separately retrospective.
-6. **Show the Northline extension (90 seconds).** Open **Northline corridor**. Change the 30/60/90/120-minute horizon, then show the recorded congestion heatmap, road comparison, champion scoreboard, interval calibration, weather associations and formula-safe exports. Explain that these are historical assignment observations across 25 segments; source timezone/provenance remain unconfirmed and no live sensor feed is connected.
-7. **Copilot and scope (30 seconds).** The production request reaches Gemini via the `x-goog-api-key` header but currently receives HTTP `403`; Copilot shows a clear permission fallback while the rest of the dashboard works. Tool-grounded answers across 15 tools (11 UCI I-94 + 4 separated Northline tools) and wrong-context failures are covered by automated tests using mocked provider transport; a successful live completion remains outstanding. Distinguish the UCI volume-only benchmark from the Northline historical multi-output extension and do not claim either is live traffic.
+```bash
+cd frontend
+VITE_API_URL="http://localhost:${FLOWCAST_API_PORT:-8010}" \
+  npm run dev -- --host localhost --port 5173 --strictPort
+```
 
-## Submission evidence
+Open `http://localhost:5173` and click **Explore demo workspace** for read-only exploration. Register or sign in before demonstrating scenario saving, renaming, or user-scoped CSV export. Swagger API docs are at `http://127.0.0.1:${FLOWCAST_API_PORT}/docs`.
 
-Show `MODEL_CARD.md`, `docs/NORTHLINE_MODEL_CARDS.md`, `docs/NORTHLINE_TECHNICAL_REPORT.md`, and the verified **202 collected backend (199 non-PostgreSQL passes locally + 3 PostgreSQL CI checks) / 69 cross-browser Playwright workflow runs (`Chrome`, `Firefox`, `WebKit`)** results. CSV history includes issue time, target time, horizon, model version, actual, forecast and error. Do not show old screenshots or old Gradient Boosting metrics as current results.
+*(Optional local Streamlit companion)*:
 
-Request mentor agreement on the historical volume scope, geography and report format. The public deployment demonstrates the UCI historical workflow; Northline stays local because its source data and artifacts are not redistributed.
+```bash
+python -m streamlit run dashboard/northline.py --server.port 8501
+```
+
+---
+
+## 2. Timed Mentor Walkthrough (7 Minutes)
+
+- **0:00–0:45 · Scope & Architecture:** Frame FlowCast as two separated historical pipelines: UCI I-94 westbound ATR 301 hourly volume (`2012–2018`, public UI/API) and the 25-segment Northline multi-output corridor (`Jan–May 2025`, local private workspace). Clarify that 3D MapLibre vehicles visualize predicted volume rather than live GPS trajectories.
+- **0:45–2:00 · Multi-Horizon UCI Forecast & Active CQR Uncertainty:** On **Overview**, switch horizon (`+1h`, `+3h`, `+24h`) and drag historical replay. Point to `issue_time`, `target_time`, `model_version` (`0.6.0-h*`), observed volume, and retrospective error. Switch `80% / 90% / 95%` intervals and note that CQR tightens `+1h` 90% width (`754.45 veh/h`, `91.96%` coverage) compared to legacy residual conformal (`770.23 veh/h`, `94.69%`).
+- **2:00–3:15 · Explainability & Diagnostics (`Model lab`):** Open SHAP on the exact selected row (additive expected + contributions = prediction) alongside permutation sensitivity (separate causal disclaimer). Show validation-selected Random Forest vs baselines (`135.71 veh/h` test MAE vs `297.79` weekly seasonal at `+1h`, `WAPE 4.04%`), optional LightGBM benchmark (`~217 KB`), and CQR subgroup coverage transparency (`86.32%` peak weekday vs `93.64%` night at `+1h` 90%).
+- **3:15–4:15 · Counterfactual Weather Simulator & System Health:** Override rainfall/temperature in Weather Scenario (`baseline`, `simulated`, `difference`, measured training-range extrapolation warning, user-scoped save/rename/CSV export). Switch to **System health** and distinguish historical replay drift timestamps from live Open-Meteo `UTC` weather telemetry timestamps and separate Copilot `configured` vs verified status.
+- **4:15–5:45 · Northline Corridor & Model-Context Safety:** Open **Northline corridor**. Show all 5 targets across `+30/+60/+90/+120` min (`9.56%–10.52%` volume MAPE `<= 12%`) and **20/20** PyTorch sequence wins (`56.83–59.05` RMSE vs `59.94–63.77`). Switch **Volume model family** to `Deep Sequence (BiLSTM / GRU)` and show that classical-only SHAP, scenarios, and monitoring disable explicitly rather than silently misexplaining a BiLSTM value with a classical value; switch back to `Classical (GBDT)` to explain/simulate and export JSON with full `analysis_context`.
+- **5:45–6:45 · Copilot & Honest Unmet Gaps:** With the optional key-enabled startup, demonstrate Copilot locally; otherwise show its disabled status (and note live Render Gemini Copilot is also operational as of 14 December 2026 on `main`). State transparently that Northline `congestion_level` macro-F1 (`0.759–0.769` vs `>= 0.80`) and `accident_risk` ROC-AUC (`0.543–0.597` vs `>= 0.75`, ~0.85%–1.08% base rate) remain open unmet targets documented cleanly in [NORTHLINE_REQUIREMENTS.md](NORTHLINE_REQUIREMENTS.md), and close with next steps.
