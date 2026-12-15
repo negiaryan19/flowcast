@@ -499,7 +499,8 @@ def test_northline_api_secondary_routes_and_upload_guards(monkeypatch, northline
     )
     assert (
         client.get(
-            "/api/v1/northline/monitoring?road_id=NL-001&horizon=30&as_of=2025-05-31T20:00:00"
+            "/api/v1/northline/monitoring?road_id=NL-001&horizon=30"
+            "&as_of=2025-05-31T20:15:00&issue_time=2025-05-31T20:00:00"
         ).json()["status"]
         == "insufficient_data"
     )
